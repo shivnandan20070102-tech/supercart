@@ -8,14 +8,16 @@ import { isLowStock, isOutOfStock, stockLabel, stockOf } from '../../services/st
 const ProductCard = ({ product }) => {
   const { cartItems, addToCart, updateQuantity } = useCart();
   const { toggleWishlist, isInWishlist } = useWishlist();
-  const { isOnline, serviceable } = useStore();
+  const { isOnline, serviceable, isStoreOpen } = useStore();
 
   // Area serviceable nahi (5km me koi store nahi) to ordering band — sirf browsing
   // Stock 0 / in_stock false ho to bhi purchase band ("Out of Stock").
+  // Store band ho (isStoreOpen false) to bhi ordering band + Closed badge.
   const cartItem = cartItems.find((item) => item.id === product.id);
   const quantity = cartItem ? cartItem.quantity : 0;
   const outOfStock = isOutOfStock(product);
-  const storeOpen = isOnline && serviceable !== false;
+  const storeClosed = isStoreOpen(product.store_id ?? product.storeId) === false;
+  const storeOpen = isOnline && serviceable !== false && !storeClosed;
   const canOrder = storeOpen && !outOfStock;
   const available = stockOf(product);
   const atMax = available != null && quantity >= available;
@@ -72,13 +74,13 @@ const ProductCard = ({ product }) => {
         <img
           src={product.image}
           alt={product.name}
-          className={`w-full h-full object-contain object-center transition-all duration-500 ${outOfStock ? 'grayscale opacity-60' : 'transform group-hover:scale-108'}`}
+          className={`w-full h-full object-contain object-center transition-all duration-500 ${outOfStock || storeClosed ? 'grayscale opacity-60' : 'transform group-hover:scale-108'}`}
           loading="lazy"
         />
-        {outOfStock && (
+        {(outOfStock || storeClosed) && (
           <div className="absolute inset-0 z-[5] flex items-center justify-center bg-slate-950/45">
-            <span className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-black uppercase tracking-widest text-white shadow-xl">
-              Out of Stock
+            <span className="rounded-xl px-4 py-2 text-xs font-black uppercase tracking-widest text-white shadow-xl ${outOfStock ? 'bg-rose-600' : 'bg-slate-700'}">
+              {outOfStock ? 'Out of Stock' : 'Closed'}
             </span>
           </div>
         )}
@@ -138,12 +140,12 @@ const ProductCard = ({ product }) => {
           {quantity === 0 ? (
             <button
               disabled={!canOrder}
-              title={outOfStock ? 'Out of Stock' : 'Add to cart'}
+              title={outOfStock ? 'Out of Stock' : storeClosed ? 'Store is closed' : 'Add to cart'}
               onClick={() => addToCart(product)}
               className="sc-add-cart flex items-center justify-center gap-1 rounded-xl border border-emerald-500/30 bg-emerald-50 px-4 py-2 text-xs font-bold text-emerald-700 transition-all shadow-xs hover:border-emerald-600 hover:bg-emerald-600 hover:text-white active:scale-95 disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-400"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>{outOfStock ? 'OUT OF STOCK' : 'ADD'}</span>
+              <span>{outOfStock ? 'OUT OF STOCK' : storeClosed ? 'CLOSED' : 'ADD'}</span>
             </button>
           ) : (
             <div className="flex items-center bg-emerald-600 text-white rounded-xl shadow-xs overflow-hidden">

@@ -355,6 +355,58 @@ export const createOrder = async (req, res) => {
       } catch { /* koi store na mile to null hi rahega, StoreDashboard null-pool dikhayega */ }
     }
 
+    // ---- STORE OPEN/CLOSED GUARD (server-side) ----
+    // Har involved store (resolved store + order items ke store_id) ki effective
+    // status check karo. Effective open = is_open AND (NOT admin_force_closed)
+    // AND is_online (global switch) AND (NOT all_stores_closed). Koi bhi
+    // closed ho to order 409 reject — message "यह store अभी बंद है".
+    const guardStoreIds = [
+      ...((finalStoreId != null ? [Number(finalStoreId)] : [])),
+      ...((Array.isArray(finalItems) ? finalItems : [])
+        .map((it) => it?.store_id ?? it?.storeId)
+        .filter((v) => v != null)
+        .map((v) => Number(v))
+        .filter((n) => Number.isFinite(n) && n > 0)),
+    ];
+    const uniqueGuardStoreIds = [...new Set(guardStoreIds)];
+    if (uniqueGuardStoreIds.length > 0) {
+      try {
+        const { data: guardStores, error: guardErr } = await supabase
+          .from('stores')
+          .select('id, is_open, admin_force_closed')
+          .in('id', uniqueGuardStoreIds);
+        if (guardErr && /is_open|admin_force_closed|column|schema cache/i.test(guardErr.message || '')) {
+          // Migration (server/supabase_store_open_toggle.sql) abhi run nahi hui
+          // to columns nahi hain — guard skip karo, order na toote.
+        } else if (!guardErr) {
+          const { data: guardSettings } = await supabase
+            .from('store_settings')
+            .select('is_online, all_stores_closed')
+            .limit(1)
+            .maybeSingle();
+          const guardOnline = guardSettings?.is_online !== false;
+          const guardAllClosed = guardSettings?.all_stores_closed === true;
+          const closedStore = (guardStores || []).find(
+            (s) =>
+              s.is_open === false ||
+              s.admin_force_closed === true ||
+              !guardOnline ||
+              guardAllClosed,
+          );
+          if (closedStore) {
+            return res.status(409).json({
+              success: false,
+              message: 'यह store अभी बंद है',
+              code: 'STORE_CLOSED',
+              store_id: closedStore.id,
+            });
+          }
+        }
+      } catch {
+        // Guard internal issue par bhi order na toote — safe default.
+      }
+    }
+
     // Server-authoritative delivery distance & charge (₹10/KM, min ₹10, max 5 KM).
     // Client's deliveryFee is NEVER trusted — recalculated here from trusted store +
     // delivery address coords. Beyond 5 KM = unavailable (rejected); distance

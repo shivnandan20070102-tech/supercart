@@ -91,8 +91,14 @@ const Cart = () => {
     savings,
   } = useCart();
   const { user } = useAuth();
-  const { isOnline, serviceable, nearestStore, nearestLoading } = useStore();
+  const { isOnline, serviceable, nearestStore, nearestLoading, isStoreOpen } = useStore();
   const { savedAddress } = useDeliveryAddress();
+
+  // Items jinka store effectively closed hai — highlight + Place Order block.
+  const closedStoreItems = (cartItems || []).filter(
+    (item) => isStoreOpen(item.store_id ?? item.storeId) === false,
+  );
+  const anyClosedStore = closedStoreItems.length > 0;
 
   const [couponCode, setCouponCode] = useState('');
   const [couponApplied, setCouponApplied] = useState(false);

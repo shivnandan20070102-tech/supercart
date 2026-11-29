@@ -226,6 +226,8 @@ const StoreDashboard = () => {
   const [deletingProductId, setDeletingProductId] = useState(null);
   const [nowTick, setNowTick] = useState(() => Date.now());
   const toastTimerRef = useRef(null);
+  const [openTogglingId, setOpenTogglingId] = useState(null); // store.id while toggling
+  const [confirmOpenStore, setConfirmOpenStore] = useState(null); // store row awaiting confirm
 
   const storeIds = useMemo(() => stores.map((s) => s.id), [stores]);
 
@@ -515,6 +517,64 @@ const StoreDashboard = () => {
       supabase.removeChannel(channel);
     };
   }, [storeIds, loadProducts]);
+
+  // Realtime: stores table par is_open / admin_force_closed badla (owner ke
+  // apne toggle se ya Admin ke force-close se) to turant UI me reflect karo —
+  // bina refresh ke. Unmount par unsubscribe.
+  useEffect(() => {
+    if (storeIds.length === 0) return undefined;
+    const channel = supabase
+      .channel(`store-open-${storeIds.join('-')}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'stores' }, (payload) => {
+        const changed = payload.new;
+        if (!changed || !storeIds.includes(Number(changed.id))) return;
+        setStores((prev) => prev.map((s) => (Number(s.id) === Number(changed.id) ? { ...s, ...changed } : s)));
+      })
+      .subscribe();
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [storeIds]);
+
+  // Owner ka Online/Offline toggle handler — sirf RPC se (direct stores UPDATE
+  // RLS se blocked hai). Error aaye to ASLI code/message lal banner me.
+  const toggleStoreOpen = async (store, open) => {
+    if (openTogglingId) return;
+    if (store?.admin_force_closed) {
+      setError('Admin ne aapka store band kiya hai — aap ise khol nahi sakte.');
+      return;
+    }
+    setOpenTogglingId(store.id);
+    setError('');
+    try {
+      const { error: rpcError } = await supabase.rpc('set_my_store_open', {
+        p_store_id: store.id,
+        p_open: open,
+      });
+      if (rpcError) throw rpcError;
+      // Optimistic update + confirm popup close.
+      setStores((prev) => prev.map((s) => (Number(s.id) === Number(store.id) ? { ...s, is_open: open } : s)));
+      setConfirmOpenStore(null);
+      showToast(open ? 'Store ab ONLINE hai 🟢' : 'Store ab OFFLINE hai 🔴');
+    } catch (e) {
+      setError(`${e?.message || 'Could not update store status'} (code: ${e?.code || 'unknown'})`);
+    } finally {
+      setOpenTogglingId(null);
+    }
+  };
+
+  // Pending/preparing orders ki ginti (confirm popup ke liye).
+  const pendingCountFor = (storeId) =>
+    orders.filter((o) => {
+      const s = statusLower(o.status);
+      return Number(o.store_id) === Number(storeId) && NEED_PACK_STATUSES.has(s);
+    }).length;
+
+  // Effective open status (store_is_open logic ka client mirror).
+  const isStoreEffectivelyOpen = (store) =>
+    store?.is_open !== false &&
+    store?.admin_force_closed !== true &&
+    store?.all_stores_closed !== true;
 
   const handlePack = async (order) => {
     if (packingId) return;
@@ -844,6 +904,52 @@ const StoreDashboard = () => {
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-2">
+            {/* ---- Big Online/Offline toggle (owner) — 1 store hoga to sidha, multiple me per-store list ---- */}
+            {stores.length > 0 && (
+              <div className="flex flex-col items-end gap-1.5">
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`text-[11px] font-black uppercase tracking-wide ${isStoreEffectivelyOpen(stores[0]) ? 'text-emerald-300' : 'text-rose-300'}`}
+                  >
+                    {isStoreEffectivelyOpen(stores[0]) ? 'Open' : 'Closed'}
+                  </span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={isStoreEffectivelyOpen(stores[0])}
+                    aria-label={`${stores[0].store_name || 'Store'} Online/Offline toggle`}
+                    disabled={Boolean(stores[0].admin_force_closed) || openTogglingId === stores[0].id}
+                    title={
+                      stores[0].admin_force_closed
+                        ? `Admin ne band kiya hai${stores[0].closed_reason ? `: ${stores[0].closed_reason}` : ''}`
+                        : isStoreEffectivelyOpen(stores[0])
+                          ? 'Store band karne ke liye dabao'
+                          : 'Store kholne ke liye dabao'
+                    }
+                    onClick={() => {
+                      if (isStoreEffectivelyOpen(stores[0])) {
+                        setConfirmOpenStore(stores[0]); // offline = confirm popup
+                      } else {
+                        toggleStoreOpen(stores[0], true);
+                      }
+                    }}
+                    className={`relative h-7 w-12 shrink-0 rounded-full border transition disabled:opacity-50 ${isStoreEffectivelyOpen(stores[0]) ? 'border-emerald-400 bg-emerald-500' : 'border-rose-500 bg-rose-600'}`}
+                  >
+                    <span
+                      className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${isStoreEffectivelyOpen(stores[0]) ? 'left-[26px]' : 'left-0.5'}`}
+                    />
+                  </button>
+                  <span
+                    className={`h-2.5 w-2.5 rounded-full ${isStoreEffectivelyOpen(stores[0]) ? 'bg-emerald-400' : 'bg-rose-500'}`}
+                  />
+                </div>
+                {Boolean(stores[0].admin_force_closed) && stores[0].closed_reason && (
+                  <p className="max-w-[220px] text-right text-[10px] font-bold text-rose-300">
+                    Closed by admin: {stores[0].closed_reason}
+                  </p>
+                )}
+              </div>
+            )}
             {/* My Profile toggle — naam/email/store read-only dekhne ke liye */}
             <button
               type="button"
@@ -1376,6 +1482,51 @@ const StoreDashboard = () => {
           </div>
         )}
       </main>
+
+      {confirmOpenStore && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
+          <div className="w-full max-w-md rounded-2xl bg-slate-900 p-6">
+            <div className="flex items-center justify-between">
+              <h2 className="font-black text-white">Store band karein?</h2>
+              <button type="button" onClick={() => setConfirmOpenStore(null)} aria-label="Close">
+                <X className="text-slate-400 hover:text-white" />
+              </button>
+            </div>
+            {(() => {
+              const count = pendingCountFor(confirmOpenStore.id);
+              return (
+                <>
+                  <p className="mt-3 text-sm font-bold text-slate-200">
+                    {confirmOpenStore.store_name || `Store #${confirmOpenStore.id}`} offline ho jayega — customers ko Closed dikhega.
+                  </p>
+                  <p className="mt-2 rounded-xl bg-slate-800 px-3 py-2 text-xs font-bold text-slate-300">
+                    Pending/preparing orders:{' '}
+                    <span className={count > 0 ? 'text-amber-300' : 'text-emerald-300'}>{count}</span>
+                    {count > 0 ? ' — ye orders phir bhi pack honge.' : ''}
+                  </p>
+                  <div className="mt-5 flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmOpenStore(null)}
+                      className="flex-1 rounded-xl bg-slate-800 px-4 py-3 text-sm font-black text-slate-200 transition hover:bg-slate-700"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      disabled={openTogglingId === confirmOpenStore.id}
+                      onClick={() => toggleStoreOpen(confirmOpenStore, false)}
+                      className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-rose-600 px-4 py-3 text-sm font-black text-white transition hover:bg-rose-500 disabled:opacity-60"
+                    >
+                      {openTogglingId === confirmOpenStore.id ? 'Saving…' : 'Yes, Close Store'}
+                    </button>
+                  </div>
+                </>
+              );
+            })()}
+          </div>
+        </div>
+      )}
 
       {scannerTarget && (
         <BarcodeScannerModal

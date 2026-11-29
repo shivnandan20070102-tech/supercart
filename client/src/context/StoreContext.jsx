@@ -37,6 +37,13 @@ export const StoreProvider = ({ children }) => {
   const [storesAvailable, setStoresAvailable] = useState(true);
   const resolveRef = useRef(0);
 
+  // ---- Store Open/Closed effective status (multi-store) ----
+  // storeOpenStatus: { [storeId]: Boolean(effectiveOpen) } — stores ke is_open /
+  // admin_force_closed + store_settings.all_stores_closed se compute hota hai,
+  // aur realtime (stores + store_settings) se bina refresh live update hota hai.
+  const [storeOpenStatus, setStoreOpenStatus] = useState({});
+  const [allStoresClosed, setAllStoresClosed] = useState(false);
+
   // Saved address badle (dusre component/tab se) to coords sync karo.
   // IMPORTANT: sirf tab apply karo jab stored address ACTUALLY badla ho.
   // Pehle har 2s poll saved-address coords ko force karta tha, jisse "Try my
@@ -220,6 +227,52 @@ export const StoreProvider = ({ children }) => {
     setIsOnline(online);
   };
 
+  // ---- Effective store open/closed state (multi-store) ----
+  // loads all stores' is_open/admin_force_closed + the global all_stores_closed
+  // flag, then builds { storeId -> boolean } per-store effective status.
+  const loadStoreOpenStatus = useCallback(async () => {
+    try {
+      const [{ data: stores, error: sErr }, { data: settingsData }] = await Promise.all([
+        supabase.from('stores').select('id, is_open, admin_force_closed'),
+        supabase.from('store_settings').select('is_online, all_stores_closed').limit(1).maybeSingle(),
+      ]);
+      if (sErr) throw sErr;
+      // Global master switch (is_online) + all_stores_closed dono count hote hain,
+      // taaki customer UI, server guard aur admin ek hi rule dikhayein.
+      const globalOnline = settingsData?.is_online !== false;
+      const globalClosed = settingsData?.all_stores_closed === true;
+      const map = {};
+      for (const s of stores || []) {
+        map[s.id] = globalOnline && s.is_open !== false && s.admin_force_closed !== true && !globalClosed;
+      }
+      setAllStoresClosed(globalClosed);
+      setStoreOpenStatus(map);
+    } catch {
+      /* stores table/columns missing ho to default open (koi blocking nahi) */
+    }
+  }, []);
+
+  useEffect(() => {
+    loadStoreOpenStatus();
+    const channel = supabase
+      .channel('store-open-status-live')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'stores' }, () => loadStoreOpenStatus())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'store_settings' }, () => loadStoreOpenStatus())
+      .subscribe();
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [loadStoreOpenStatus]);
+
+  // isStoreOpen(storeId) — effective open check for a store (customer UI).
+  const isStoreOpen = useCallback(
+    (storeId) => {
+      if (storeId == null) return true;
+      return storeOpenStatus[storeId] !== false;
+    },
+    [storeOpenStatus],
+  );
+
   return (
     <StoreContext.Provider
       value={{
@@ -239,6 +292,8 @@ export const StoreProvider = ({ children }) => {
         gpsError,
         requestGpsLocation,
         refreshNearestStore,
+        isStoreOpen,
+        allStoresClosed,
       }}
     >
       {children}
