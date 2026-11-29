@@ -38,9 +38,13 @@ const Home = ({ searchQuery, selectedCategory, setSelectedCategory }) => {
     gpsError,
     requestGpsLocation,
     refreshNearestStore,
+    isStoreOpen,
   } = useStore();
   const outOfService = hasLocation && locationChecked && !nearestLoading && serviceable === false;
   const servingStore = hasLocation && serviceable === true ? nearestStore : null;
+  // Serving store ka effective open/closed status (owner toggle / admin force-close /
+  // global master switch se). Closed ho to ordering band + banner dikhega.
+  const servingStoreClosed = servingStore && isStoreOpen(servingStore.id) === false;
   // Google OAuth ke baad AuthContext yahan one-shot notice deta hai
   // ("Welcome Back!" / naye account ka welcome / account-link conflict).
   const { authNotice, clearAuthNotice } = useAuth();
@@ -223,10 +227,10 @@ const Home = ({ searchQuery, selectedCategory, setSelectedCategory }) => {
 
   return (
     <div className="min-h-screen bg-slate-50 pb-24">
-      {!isOnline && (
+      {(!isOnline || servingStoreClosed) && (
         <div className="mx-auto mt-4 max-w-7xl px-4 sm:px-6 lg:px-8">
           <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-center text-sm font-bold text-amber-900" role="status">
-            Store is currently closed, please check back later
+            {servingStoreClosed ? 'Yah store abhi band hai — baad me wapas aayen' : 'Store is currently closed, please check back later'}
           </div>
         </div>
       )}

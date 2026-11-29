@@ -66,6 +66,8 @@ const StoresSection = ({ searchQuery = '' }) => {
   const [savingStore, setSavingStore] = useState(false);
   const [gpsLoading, setGpsLoading] = useState(false);
   const [togglingId, setTogglingId] = useState(null);
+  const [forceReasonByStore, setForceReasonByStore] = useState({}); // storeId -> reason text
+  const [forcingStoreId, setForcingStoreId] = useState(null);
 
   const [managerModal, setManagerModal] = useState(null); // store row | null
   const [managerForm, setManagerForm] = useState(emptyManager);
@@ -273,6 +275,57 @@ const StoresSection = ({ searchQuery = '' }) => {
       showNotice('error', e.message || 'Status could not be changed.');
     } finally {
       setTogglingId(null);
+    }
+  };
+
+  // ---- 3b. Store Open/Closed admin override (RPC only) ----
+  // Force close / reopen — SIRF RPC admin_set_store_force_closed se.
+  // (Direct stores UPDATE nahi — RLS ke saath RPC hi official raasta hai.)
+  const adminForceCloseStore = async (store) => {
+    const reason = String(forceReasonByStore[store.id] || '').trim();
+    setForcingStoreId(store.id);
+    try {
+      const { error } = await supabase.rpc('admin_set_store_force_closed', {
+        p_store_id: Number(store.id),
+        p_closed: true,
+        p_reason: reason || null,
+      });
+      if (error) throw error;
+      setForceReasonByStore((prev) => ({ ...prev, [store.id]: '' }));
+      showNotice('success', `"${store.store_name}" force-closed by admin ✓ (${reason || 'no reason'})`);
+      logAdminActivity({
+        actionType: 'force_closed_store',
+        targetId: store.id,
+        description: `Force-closed store "${store.store_name}" (ID #${store.id})${reason ? ` — ${reason}` : ''}`,
+      });
+      await loadAll();
+    } catch (e) {
+      showNotice('error', e.message || 'Force close failed — admin_set_store_force_closed RPC nahi chala (server/supabase_store_open_toggle.sql run karo).');
+    } finally {
+      setForcingStoreId(null);
+    }
+  };
+
+  const adminReopenStore = async (store) => {
+    setForcingStoreId(store.id);
+    try {
+      const { error } = await supabase.rpc('admin_set_store_force_closed', {
+        p_store_id: Number(store.id),
+        p_closed: false,
+        p_reason: null,
+      });
+      if (error) throw error;
+      showNotice('success', `"${store.store_name}" reopened ✓ (admin override cleared)`);
+      logAdminActivity({
+        actionType: 'reopened_store',
+        targetId: store.id,
+        description: `Reopened store "${store.store_name}" (ID #${store.id})`,
+      });
+      await loadAll();
+    } catch (e) {
+      showNotice('error', e.message || 'Reopen failed — admin_set_store_force_closed RPC nahi chala (server/supabase_store_open_toggle.sql run karo).');
+    } finally {
+      setForcingStoreId(null);
     }
   };
 
@@ -589,6 +642,28 @@ const StoresSection = ({ searchQuery = '' }) => {
                     </div>
                   </div>
 
+                  {/* Open/Closed states: Owner + Admin override + Effective */}
+                  <div className="mt-3 grid grid-cols-1 gap-1.5 rounded-xl bg-slate-800/60 p-2.5 text-[10px] font-black uppercase tracking-wide">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-400">Owner status</span>
+                      <span className={`rounded-full px-2 py-0.5 ${store.is_open !== false ? 'bg-emerald-950 text-emerald-300' : 'bg-rose-950 text-rose-300'}`}>
+                        {store.is_open !== false ? 'Open' : 'Closed'}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-400">Admin override</span>
+                      <span className={`rounded-full px-2 py-0.5 ${store.admin_force_closed === true ? 'bg-rose-950 text-rose-300' : 'bg-slate-800 text-slate-300'}`}>
+                        {store.admin_force_closed === true ? (store.closed_reason ? `हाँ — ${store.closed_reason}` : 'हाँ — कारण नहीं') : 'नहीं'}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-400">Effective</span>
+                      <span className={`rounded-full px-2 py-0.5 ${store.is_open !== false && store.admin_force_closed !== true ? 'bg-emerald-500 text-slate-950' : 'bg-rose-600 text-white'}`}>
+                        {store.is_open !== false && store.admin_force_closed !== true ? 'OPEN' : 'CLOSED'}
+                      </span>
+                    </div>
+                  </div>
+
                   {/* Order summary */}
                   <div className="mt-3 grid grid-cols-3 gap-2 text-center">
                     <div className="rounded-xl bg-slate-800 px-2 py-2.5">
@@ -603,6 +678,47 @@ const StoresSection = ({ searchQuery = '' }) => {
                       <p className="text-lg font-black text-amber-300">₹{stats.todayRevenue}</p>
                       <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">Today's sales</p>
                     </div>
+                  </div>
+
+                  {/* Admin force close / reopen (RPC) */}
+                  <div className="mt-3 rounded-xl border border-slate-800 bg-slate-950/40 p-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-black uppercase tracking-wide text-slate-400">Admin override control</span>
+                      {store.admin_force_closed === true ? (
+                        <span className="rounded-full bg-rose-950 px-2 py-0.5 text-[10px] font-black text-rose-300">Force-closed</span>
+                      ) : (
+                        <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] font-black text-slate-300">Not closed</span>
+                      )}
+                    </div>
+                    {store.admin_force_closed === true ? (
+                      <button
+                        type="button"
+                        disabled={forcingStoreId === store.id}
+                        onClick={() => adminReopenStore(store)}
+                        className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-3 py-2 text-xs font-black text-slate-950 transition hover:bg-emerald-400 disabled:opacity-60"
+                      >
+                        {forcingStoreId === store.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <StoreIcon className="h-3.5 w-3.5" />}
+                        {forcingStoreId === store.id ? 'Reopening...' : 'Reopen'}
+                      </button>
+                    ) : (
+                      <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+                        <input
+                          value={forceReasonByStore[store.id] || ''}
+                          onChange={(e) => setForceReasonByStore((prev) => ({ ...prev, [store.id]: e.target.value }))}
+                          placeholder="Reason (optional)"
+                          className="w-full flex-1 rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs text-white outline-none placeholder:text-slate-500 focus:border-rose-500"
+                        />
+                        <button
+                          type="button"
+                          disabled={forcingStoreId === store.id}
+                          onClick={() => adminForceCloseStore(store)}
+                          className="flex items-center justify-center gap-2 rounded-xl bg-rose-600 px-3 py-2 text-xs font-black text-white transition hover:bg-rose-500 disabled:opacity-60"
+                        >
+                          {forcingStoreId === store.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <EyeOff className="h-3.5 w-3.5" />}
+                          {forcingStoreId === store.id ? 'Closing...' : 'Force Close'}
+                        </button>
+                      </div>
+                    )}
                   </div>
 
                   {/* Staff */}
