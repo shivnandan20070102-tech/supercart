@@ -40,6 +40,7 @@ const DeliveryOrderDetail = lazy(() => import('./delivery/DeliveryOrderDetail'))
 const DeliveryComplaints = lazy(() => import('./delivery/DeliveryComplaints'));
 const StoreLogin = lazy(() => import('./store/StoreLogin'));
 const StoreDashboard = lazy(() => import('./store/StoreDashboard'));
+const StoreProfile = lazy(() => import('./store/StoreProfile'));
 const StoreGuard = lazy(() => import('./store/StoreGuard'));
 
 function RouteLoading() {
