@@ -293,13 +293,31 @@ const QuickCommerceHeader = ({ searchQuery, setSearchQuery, selectedCategory, se
                   type="button"
                   onClick={() => navigate('/')}
                   aria-label="Go to home"
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white/15 transition active:scale-95"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl shadow-md ring-2 ring-[#00C896]/40 transition-transform duration-200 hover:scale-[1.05] active:scale-95"
                 >
-                  <ShoppingCart className="h-6 w-6 -rotate-6" />
+                  <img
+                    src="/supercart-logo.png"
+                    alt="Supercart"
+                    className="h-10 w-10 rounded-lg object-cover"
+                    onError={(event) => {
+                      event.currentTarget.hidden = true;
+                      const fallback = event.currentTarget.nextElementSibling;
+                      if (fallback) fallback.hidden = false;
+                    }}
+                  />
+                  <ShoppingCart className="h-6 w-6 -rotate-6 text-white" hidden />
                 </button>
                 <div className="min-w-0 leading-tight">
-                  <p className="text-[11px] font-semibold text-emerald-50">SuperCart</p>
-                  <p className="whitespace-nowrap text-xl font-black tracking-tight">WELCOME</p>
+                  <p className="text-sm font-extrabold tracking-tight leading-none">
+                    <span className="text-white">Super</span>
+                    <span className="text-[#00C896]">Cart</span>
+                  </p>
+                  <p
+                    className="whitespace-nowrap text-xl font-bold tracking-[0.12em] bg-gradient-to-r from-[#00C896] to-emerald-300 bg-clip-text text-transparent"
+                    style={{ fontFamily: "'Poppins', sans-serif" }}
+                  >
+                    WELCOME
+                  </p>
                   {/* Nearest-store distance badge — selected address se dynamic
                       store name + actual calculated distance (5km rule ke andar
                       hi dikhta hai). Desktop/mobile dono par visible. */}
