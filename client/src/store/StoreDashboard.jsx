@@ -1,12 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
-  ChevronDown,
   Clock,
   ImagePlus,
   IndianRupee,
-  LogOut,
-  Mail,
   MapPin,
   Minus,
   Package,
@@ -15,7 +12,6 @@ import {
   Pencil,
   Phone,
   Plus,
-  RefreshCw,
   Store,
   Trash2,
   Truck,
@@ -53,6 +49,13 @@ const CLOSED_STATUSES = new Set(['delivered', 'cancelled', 'failed', 'completed'
 const PACKED_STATUSES = new Set(['packed', 'assigned', 'accepted', 'picked_up', 'out_for_delivery', 'shipped']);
 
 const statusLower = (s) => normalizeStatusKey(s);
+
+// AUTO-REFRESH: Realtime primary hai; ye backup silent poll hai.
+// Sirf visible + online tab par chalta hai, aur jo request pehle se
+// chal rahi hai usse overlap nahi karta. Error par purani list rakhi
+// jaati hai aur backoff (5s -> 10s -> 30s) lagta hai.
+const REFRESH_MS = 5000;
+const REFRESH_BACKOFF_MS = [5000, 10000, 30000];
 
 const prettifyStatus = (status) =>
   String(status || 'Placed').replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
@@ -210,7 +213,6 @@ const StoreDashboard = () => {
   const [verifiedItemsByOrder, setVerifiedItemsByOrder] = useState({});
   const [scannerTarget, setScannerTarget] = useState(null);
   const [scanError, setScanError] = useState('');
-  const [showProfile, setShowProfile] = useState(false);
   // Products section: apne store(s) ke products + per-row stock editing state.
   const [storeProducts, setStoreProducts] = useState([]);
   const [updatingStockId, setUpdatingStockId] = useState(null);
@@ -228,6 +230,11 @@ const StoreDashboard = () => {
   const toastTimerRef = useRef(null);
   const [openTogglingId, setOpenTogglingId] = useState(null); // store.id while toggling
   const [confirmOpenStore, setConfirmOpenStore] = useState(null); // store row awaiting confirm
+  // Live status: connecting | live | offline (dot in header).
+  const [liveStatus, setLiveStatus] = useState('connecting');
+  const ordersInFlightRef = useRef(false);
+  const backoffIdxRef = useRef(0);
+  const lastGoodAtRef = useRef(0);
 
   const storeIds = useMemo(() => stores.map((s) => s.id), [stores]);
 
@@ -350,7 +357,17 @@ const StoreDashboard = () => {
     } catch {
       /* image resolve fail ho to existing fallback UI rahega */
     }
-    setOrders(rows);
+    // Merge: naye jodo, maujooda id se update karo — list kabhi khali
+    // nahi hoti, scroll position aur khule cards wese hi rehte hain.
+    setOrders((prev) => {
+      const map = new Map();
+      for (const o of prev) if (o && o.id != null) map.set(o.id, o);
+      for (const o of rows) if (o && o.id != null) map.set(o.id, o);
+      return [...map.values()]
+        .sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0))
+        .slice(0, 100);
+    });
+    lastGoodAtRef.current = Date.now();
   }, []);
 
   // Sirf apne store(s) ke products — global/orphan rows kabhi load nahi karo.
@@ -489,15 +506,92 @@ const StoreDashboard = () => {
         }
         try {
           await loadOrders(storeIds);
-        } catch (e) {
-          setError(e.message || 'Refresh failed.');
+        } catch {
+          /* error par purani list rahegi, backoff sambhal lega */
         }
       })
-      .subscribe();
+      .subscribe((status) => {
+        // LIVE DOT: SUBSCRIBED = realtime juda + data taaza.
+        if (status === 'SUBSCRIBED') setLiveStatus('live');
+        else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          setLiveStatus('offline');
+        }
+      });
     return () => {
       supabase.removeChannel(channel);
     };
   }, [storeIds, loadOrders, showToast]);
+
+  // AUTO-REFRESH (silent, bina spinner): Realtime drop ho jaye to backup.
+  // - har REFRESH_MS par silent refetch (sirf visible + online).
+  // - in-flight request ho to overlap mat karo.
+  // - error par purani list + backoff (5s/10s/30s), live dot offline.
+  useEffect(() => {
+    if (storeIds.length === 0) return undefined;
+    let alive = true;
+    let timer = null;
+
+    const schedule = () => {
+      if (timer) window.clearTimeout(timer);
+      const delay = REFRESH_BACKOFF_MS[backoffIdxRef.current] || REFRESH_MS;
+      timer = window.setTimeout(run, delay);
+    };
+
+    const run = async () => {
+      if (!alive) return;
+      if (document.visibilityState !== 'visible' || !navigator.onLine) {
+        schedule();
+        return;
+      }
+      if (ordersInFlightRef.current) {
+        schedule();
+        return;
+      }
+      ordersInFlightRef.current = true;
+      try {
+        await loadOrders(storeIds);
+        backoffIdxRef.current = 0;
+      } catch {
+        backoffIdxRef.current = Math.min(backoffIdxRef.current + 1, REFRESH_BACKOFF_MS.length - 1);
+        setLiveStatus('offline');
+      } finally {
+        ordersInFlightRef.current = false;
+        schedule();
+      }
+    };
+
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        if (!ordersInFlightRef.current) run();
+        schedule();
+      }
+    };
+    const onFocus = () => {
+      if (!ordersInFlightRef.current) run();
+      schedule();
+    };
+    const onOnline = () => {
+      backoffIdxRef.current = 0;
+      if (!ordersInFlightRef.current) run();
+      schedule();
+    };
+    const onOffline = () => setLiveStatus('offline');
+
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    run();
+
+    return () => {
+      alive = false;
+      if (timer) window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, [storeIds, loadOrders]);
 
   // Realtime: products table me koi bhi change (order se stock ghata, admin
   // ya is panel se update hua) turant list me — alag polling nahi chahiye.
@@ -866,41 +960,34 @@ const StoreDashboard = () => {
       {/* Header */}
       <header className="sticky top-0 z-40 border-b border-slate-800 bg-slate-950/95 backdrop-blur">
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-3">
-          <div className="flex min-w-0 items-center gap-3">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-emerald-500 text-slate-950">
-              <Store className="h-6 w-6" />
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-500 text-slate-950">
+              <Store className="h-5 w-5" />
             </div>
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <h1
-                className="truncate text-base font-black leading-tight"
+                className="truncate text-sm font-black leading-tight sm:text-base"
                 title={stores.length > 0 ? stores.map((s) => s.store_name || `Store #${s.id}`).join(' • ') : 'Store Panel'}
               >
                 {stores.length > 0 ? stores.map((s) => s.store_name || `Store #${s.id}`).join(' • ') : 'Store Panel'}
               </h1>
-              {/* Store ka exact location/address — sirf dekhne ke liye (read-only).
-                  Store Manager yahan se address change NAHI kar sakta — location
-                  sirf ADMIN panel se set/edit hoti hai. */}
               {stores.length > 0 && (
                 <p
-                  className="mt-0.5 flex items-start gap-1 text-[11px] leading-snug text-slate-300"
+                  className="mt-0.5 flex items-center gap-1 truncate text-[11px] leading-snug text-slate-400"
                   title={
                     stores
                       .map((s) => `${s.store_name || `Store #${s.id}`}: ${s.address || 'Address not available'}${s.latitude != null && s.longitude != null ? ` (${s.latitude}, ${s.longitude})` : ''}`)
                       .join(' | ')
                   }
                 >
-                  <MapPin className="mt-[1px] h-3 w-3 shrink-0 text-emerald-400" />
-                  <span className="line-clamp-2">
+                  <MapPin className="h-3 w-3 shrink-0 text-emerald-400" />
+                  <span className="truncate">
                     {stores.length === 1
                       ? stores[0].address || 'Address not available'
                       : stores.map((s) => `${s.store_name || `#${s.id}`}: ${s.address || 'Address not available'}`).join(' • ')}
                   </span>
                 </p>
               )}
-              <p className="mt-0.5 flex items-center gap-1 truncate text-xs text-slate-400">
-                <User className="h-3 w-3 shrink-0" />
-                <span className="truncate">{manager?.name || 'Store Manager'}</span>
-              </p>
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-2">
@@ -950,36 +1037,27 @@ const StoreDashboard = () => {
                 )}
               </div>
             )}
-            {/* My Profile toggle — naam/email/store read-only dekhne ke liye */}
+            {/* LIVE DOT: green = Realtime connected + data taaza, red/grey = offline */}
+            <span
+              title={liveStatus === 'live' ? 'Realtime connected — live' : liveStatus === 'offline' ? 'Offline / Realtime disconnected' : 'Connecting…'}
+              aria-label="Realtime status"
+              className={`h-2.5 w-2.5 shrink-0 rounded-full transition-colors ${
+                liveStatus === 'live'
+                  ? 'bg-emerald-400 shadow-[0_0_8px] shadow-emerald-400'
+                  : liveStatus === 'offline'
+                    ? 'bg-rose-500'
+                    : 'bg-slate-500'
+              }`}
+            />
+            {/* Profile avatar -> /store/profile (read-only page) */}
             <button
               type="button"
-              onClick={() => setShowProfile((v) => !v)}
+              onClick={() => navigate('/store/profile')}
               aria-label="My Profile"
-              aria-expanded={showProfile}
               title="My Profile"
-              className={`flex h-11 items-center gap-1.5 rounded-xl px-3 text-xs font-black transition ${
-                showProfile ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
-              }`}
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-emerald-500 text-slate-950 transition hover:bg-emerald-400"
             >
               <User className="h-5 w-5" />
-              <span className="hidden sm:inline">Profile</span>
-              <ChevronDown className={`h-3.5 w-3.5 transition ${showProfile ? 'rotate-180' : ''}`} />
-            </button>
-            <button
-              type="button"
-              onClick={() => loadOrders(storeIds)}
-              aria-label="Refresh orders"
-              className="flex h-11 w-11 items-center justify-center rounded-xl bg-slate-800 text-slate-200 transition hover:bg-slate-700"
-            >
-              <RefreshCw className="h-5 w-5" />
-            </button>
-            <button
-              type="button"
-              onClick={handleLogout}
-              aria-label="Logout"
-              className="flex h-11 w-11 items-center justify-center rounded-xl bg-slate-800 text-rose-300 transition hover:bg-slate-700"
-            >
-              <LogOut className="h-5 w-5" />
             </button>
           </div>
         </div>
@@ -1046,67 +1124,7 @@ const StoreDashboard = () => {
           </div>
         </section>
 
-        {/* ---- 2. My Profile (read-only — edit sirf Admin karta hai) ---- */}
-        {showProfile && (
-          <section aria-label="My Profile" className="mb-3 overflow-hidden rounded-2xl border border-slate-800 bg-slate-900">
-            <div className="flex items-center gap-2 border-b border-slate-800 px-4 py-3">
-              <User className="h-4 w-4 text-emerald-400" />
-              <h2 className="text-sm font-black">My Profile</h2>
-              <span className="ml-auto rounded-full bg-slate-800 px-2.5 py-1 text-[10px] font-bold text-slate-400">
-                View only — admin can edit
-              </span>
-            </div>
-            <div className="space-y-3 px-4 py-4 text-sm">
-              <div>
-                <p className="text-[10px] font-black uppercase tracking-wider text-slate-500">Name</p>
-                <p className="mt-0.5 font-bold text-white">{manager?.name || '—'}</p>
-              </div>
-              <div>
-                <p className="flex items-center gap-1 text-[10px] font-black uppercase tracking-wider text-slate-500">
-                  <Mail className="h-3 w-3" /> Email
-                </p>
-                <p className="mt-0.5 font-bold text-white">{manager?.email || '—'}</p>
-              </div>
-              {manager?.phone ? (
-                <div>
-                  <p className="flex items-center gap-1 text-[10px] font-black uppercase tracking-wider text-slate-500">
-                    <Phone className="h-3 w-3" /> Phone
-                  </p>
-                  <p className="mt-0.5 font-bold text-white">{manager.phone}</p>
-                </div>
-              ) : null}
-              <div className="border-t border-slate-800 pt-3">
-                <p className="text-[10px] font-black uppercase tracking-wider text-slate-500">
-                  My Store{stores.length > 1 ? 's' : ''} ({stores.length})
-                </p>
-                {stores.length === 0 ? (
-                  <p className="mt-1 text-xs text-slate-400">No linked store.</p>
-                ) : (
-                  <ul className="mt-1.5 space-y-2">
-                    {stores.map((s) => (
-                      <li key={s.id} className="rounded-xl bg-slate-800/70 p-3">
-                        <p className="font-black text-emerald-300">{s.store_name || `Store #${s.id}`}</p>
-                        <p className="mt-0.5 flex items-start gap-1 text-xs leading-relaxed text-slate-300">
-                          <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                          {s.address || 'Address not available'}
-                        </p>
-                        {(s.opening_time || s.closing_time) && parseTimeToMinutes(s.opening_time) != null && parseTimeToMinutes(s.closing_time) != null ? (
-                          <p className="mt-1 flex items-center gap-1 text-[11px] font-bold text-slate-400">
-                            <Clock className="h-3 w-3" />
-                            Timing: {formatTimeShort(s.opening_time)} – {formatTimeShort(s.closing_time)}
-                          </p>
-                        ) : null}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                <p className="mt-2 text-[11px] text-slate-500">
-                  Contact the admin to change your name or store details.
-                </p>
-              </div>
-            </div>
-          </section>
-        )}
+        {/* ---- 2. (Profile ab apne route /store/profile par hai — yahan inline nahi) ---- */}
 
         {toast && (
           <div role="status" className="mb-3 rounded-2xl border border-emerald-500/40 bg-emerald-950 px-4 py-3 text-sm font-bold text-emerald-300">

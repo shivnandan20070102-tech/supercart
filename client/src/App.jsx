@@ -40,6 +40,7 @@ const DeliveryOrderDetail = lazy(() => import('./delivery/DeliveryOrderDetail'))
 const DeliveryComplaints = lazy(() => import('./delivery/DeliveryComplaints'));
 const StoreLogin = lazy(() => import('./store/StoreLogin'));
 const StoreDashboard = lazy(() => import('./store/StoreDashboard'));
+const StoreProfile = lazy(() => import('./store/StoreProfile'));
 const StoreGuard = lazy(() => import('./store/StoreGuard'));
 
 function RouteLoading() {
@@ -170,6 +171,7 @@ function App() {
               <Route path="/store/forgot-password" element={<ForgotPassword />} />
               <Route path="/store/reset-password" element={<ResetPassword />} />
               <Route path="/store/dashboard" element={<StoreGuard><StoreDashboard /></StoreGuard>} />
+              <Route path="/store/profile" element={<StoreGuard><StoreProfile /></StoreGuard>} />
               <Route path="/store" element={<StoreGuard><StoreDashboard /></StoreGuard>} />
               {/* Customer Login/Signup — standalone clean page, bina Header/Footer ke */}
               <Route path="/login" element={<Login />} />
