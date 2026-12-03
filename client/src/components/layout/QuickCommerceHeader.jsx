@@ -295,17 +295,23 @@ const QuickCommerceHeader = ({ searchQuery, setSearchQuery, selectedCategory, se
                   aria-label="Go to home"
                   className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl shadow-md ring-2 ring-[#00C896]/40 transition-transform duration-200 hover:scale-[1.05] active:scale-95"
                 >
-                  <img
-                    src="/supercart-logo.png"
-                    alt="Supercart"
-                    className="h-10 w-10 rounded-lg object-cover"
-                    onError={(event) => {
-                      event.currentTarget.hidden = true;
-                      const fallback = event.currentTarget.nextElementSibling;
-                      if (fallback) fallback.hidden = false;
-                    }}
-                  />
-                  <ShoppingCart className="h-6 w-6 -rotate-6 text-white" hidden />
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-white p-1 shadow-inner">
+                    <img
+                      src="/supercartlogo.jpeg"
+                      alt="SuperCart"
+                      width={40}
+                      height={40}
+                      loading="eager"
+                      decoding="async"
+                      className="h-full w-full rounded-lg object-contain"
+                      onError={(event) => {
+                        event.currentTarget.hidden = true;
+                        const fallback = event.currentTarget.closest('span')?.querySelector('.cart-fallback');
+                        if (fallback) fallback.hidden = false;
+                      }}
+                    />
+                    <ShoppingCart className="cart-fallback h-6 w-6 -rotate-6 text-emerald-600" hidden />
+                  </span>
                 </button>
                 <div className="min-w-0 leading-tight">
                   <p className="text-sm font-extrabold tracking-tight leading-none">
