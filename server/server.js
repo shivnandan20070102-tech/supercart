@@ -46,7 +46,7 @@ const isCashPayMethod = (method) =>
   ['cod', 'cash', 'cash_on_delivery'].includes(String(method || '').trim().toLowerCase());
 
 const ABANDONED_PAYMENT_AGE_MS = 20 * 60 * 1000;
-const STORE_QUEUE_STATUSES = ['placed', 'pending', 'pending_assignment', 'processing', 'confirmed', 'created'];
+const STORE_QUEUE_STATUSES = ['placed', 'pending', 'pending_assignment', 'processing', 'confirmed', 'created', 'awaiting_payment'];
 
 const cancelAbandonedOnlineOrders = async () => {
   try {
@@ -85,6 +85,10 @@ const cancelAbandonedOnlineOrders = async () => {
 };
 
 const startAbandonedPaymentCleanup = () => {
+  // Render cold-start (server boot) par turant ek baar cleanup chalao — 20
+  // min purane bina-payment wale online orders (awaiting_payment/pending/failed)
+  // cancel honge aur stock release hoga. (Timer abhi start nahi hua tha.)
+  cancelAbandonedOnlineOrders();
   const intervalMs = Number(process.env.ABANDONED_PAYMENT_CLEANUP_INTERVAL_MS) || 60_000;
   const timer = setInterval(cancelAbandonedOnlineOrders, intervalMs);
   if (timer.unref) timer.unref();

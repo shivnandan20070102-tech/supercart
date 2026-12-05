@@ -266,9 +266,14 @@ const StoreDashboard = () => {
     for (const o of data || []) {
       if (o && o.id != null) merged.set(o.id, o);
     }
-    const rows = [...merged.values()].sort(
-      (a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0),
-    ).slice(0, 100);
+    // awaiting_payment (bina-payment online) orders store panel me kabhi nahi
+    // dikhte — wo payment confirm hone par hi pending_assignment hote hain.
+    const rows = [...merged.values()]
+      .filter((o) => statusLower(o.status) !== 'awaiting_payment')
+      .sort(
+        (a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0),
+      )
+      .slice(0, 100);
     const userIds = [...new Set(rows.map((o) => o.user_id).filter(Boolean))];
     const partnerIds = [...new Set(rows.map((o) => o.delivery_boy_id).filter(Boolean).map(String))];
     const allIds = [...new Set([...userIds, ...partnerIds])];
@@ -498,9 +503,11 @@ const StoreDashboard = () => {
     const channel = supabase
       .channel(`store-orders-${storeIds.join('-')}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'orders', filter }, async (payload) => {
-        if (payload.eventType === 'INSERT') {
+        if (payload.eventType === 'INSERT' && statusLower(payload.new?.status) !== 'awaiting_payment') {
           // Popup/toast ke SAATH sound — ye line missing thi, isliye
-          // popup dikhta tha par awaz nahi bajti thi.
+          // popup dikhta tha par awaz nahi bajti thi. Bina-payment online
+          // order (awaiting_payment) par sound/toast NAHI — wo payment
+          // confirm hone par hi store queue me aata hai.
           playOrderSound();
           showToast(`New order received! #${payload.new?.id}`);
         }

@@ -46,6 +46,7 @@ const statusIcon = (order) => {
 };
 
 const statusLine = (order) => {
+  if (String(order.status || '').toLowerCase() === 'awaiting_payment') return 'Payment pending';
   if (isDelivered(order)) return arrivedInMinutes(order);
   return prettyStatus(order);
 };
@@ -253,6 +254,13 @@ const OrderHistory = () => {
                       <p className="mt-0.5 inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-black text-emerald-700">
                         {paymentLabel(order)}
                       </p>
+                      {(String(order.status || '').toLowerCase() === 'awaiting_payment' ||
+                        (String(order.payment_method || '').toLowerCase() !== 'cash_on_delivery' &&
+                          String(order.payment_status || '').toLowerCase() !== 'paid')) && (
+                        <p className="mt-1 inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-black text-amber-700">
+                          Payment pending
+                        </p>
+                      )}
                       {isTrackable(order) && (
                         <p className="mt-1 inline-flex items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-black text-blue-700">
                           <Truck className="h-3 w-3" />

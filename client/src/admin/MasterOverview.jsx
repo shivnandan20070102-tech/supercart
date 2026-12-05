@@ -187,9 +187,14 @@ const MasterOverview = ({ searchQuery = '' }) => {
 
   const kpis = useMemo(() => {
     const tk = todayKey();
+    let totalOrders = 0;
     let todayOrders = 0;
     let todayRevenue = 0;
     for (const o of orders) {
+      // Awaiting payment (bina-payment online) orders kisi bhi count/revenue
+      // me nahi gine jaate — payment confirm hone par hi gine jayenge.
+      if (String(o.status || '').toLowerCase() === 'awaiting_payment') continue;
+      totalOrders += 1;
       if (dayKey(o.created_at) === tk) {
         todayOrders += 1;
         todayRevenue += Number(o.total_price || 0);
@@ -198,7 +203,7 @@ const MasterOverview = ({ searchQuery = '' }) => {
     return {
       totalStores: stores.length,
       activeStores: stores.filter((s) => s.is_active !== false).length,
-      totalOrders: orders.length,
+      totalOrders,
       todayOrders,
       todayRevenue,
       customers: customers.length,
