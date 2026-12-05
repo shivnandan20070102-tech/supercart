@@ -214,7 +214,7 @@ const isAdminUser = async (req) => {
 //   aur 30s worker / retry (sirf 'packed' queue uthata hai).
 // - DB trigger (trg_auto_assign_delivery_partner) bhi sirf 'packed' INSERT par
 //   assign karta hai, taaki checkout ke waqt rider na mile.
-const resolveInitialAssignment = async (inserted) => {
+export const resolveInitialAssignment = async (inserted) => {
   if (!inserted?.id) return inserted;
   let finalOrder = inserted;
   try {
