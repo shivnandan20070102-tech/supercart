@@ -1628,7 +1628,7 @@ export const cancelOrder = async (req, res) => {
     }
 
     // Sirf store-queue (pack se pehle) cancel ho sakta hai. Packed ya aage = 400.
-    if (!isStoreQueueStatus(order.status)) {
+    if (!isStoreQueueStatus(order.status) && normalizeStatusKey(order.status) !== 'awaiting_payment') {
       return res.status(400).json({
         success: false,
         message: 'Order can only be cancelled before it is packed.',
@@ -1636,7 +1636,8 @@ export const cancelOrder = async (req, res) => {
       });
     }
 
-    const refund = buildRefundFields(order);
+    const unpaidOnline = !isCashOnDelivery(order.payment_method) && String(order.payment_status || '').trim().toLowerCase() !== 'paid';
+    const refund = unpaidOnline ? { refund_status: 'none', refund_amount: 0 } : buildRefundFields(order);
 
     const { data: updated, error: updErr } = await supabase
       .from('orders')
