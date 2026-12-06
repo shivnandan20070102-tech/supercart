@@ -388,7 +388,7 @@ const OrderDetail = () => {
   const isTerminal = statusKey === 'cancelled' || statusKey === 'return_refund';
   const canCancel =
     !isTerminal &&
-    ['placed', 'pending', 'pending_assignment', 'processing', 'confirmed', 'created', ''].includes(statusKey);
+    ['placed', 'pending', 'pending_assignment', 'processing', 'confirmed', 'created', 'awaiting_payment', ''].includes(statusKey);
   const refundStatus = order?.refund_status || 'none';
   const refundAmount = Number(order?.refund_amount ?? order?.refundAmount ?? 0);
   const addressLine = getDeliveryAddressLine(order);
