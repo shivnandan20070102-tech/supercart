@@ -61,6 +61,66 @@ const STORE_QUEUE_SET = new Set([
 const isStoreQueueStatus = (s) => STORE_QUEUE_SET.has(normalizeStatusKey(s));
 
 // =====================================================================
+// Abandoned online payment cleanup (lazy, per-user)
+// =====================================================================
+// Online orders 'awaiting_payment' me insert hote hain. Agar payment 20 min
+// me complete nahi hoti to unhe cancel karke reserved stock release karo.
+// Ye per-user lazy version getMyOrders/createOrder me chalta hai taaki user
+// ke purane stale awaiting_payment orders list me na dikhe aur stock wapas
+// aaye. (Global interval version server.js me hai.)
+const ABANDONED_PAYMENT_AGE_MS = 20 * 60 * 1000;
+const STORE_QUEUE_STATUSES_FOR_CANCEL = [
+  'placed',
+  'pending',
+  'pending_assignment',
+  'processing',
+  'confirmed',
+  'created',
+  'awaiting_payment',
+];
+
+const isCashPayMethodForCancel = (method) =>
+  ['cod', 'cash', 'cash_on_delivery'].includes(String(method || '').trim().toLowerCase());
+
+const cancelStaleAwaitingPaymentOrders = async (userId) => {
+  try {
+    const cutoff = new Date(Date.now() - ABANDONED_PAYMENT_AGE_MS).toISOString();
+    let q = supabase
+      .from('orders')
+      .select('id, payment_method, payment_status, status, order_items')
+      .in('payment_status', ['pending', 'failed'])
+      .lt('created_at', cutoff);
+    if (userId) q = q.eq('user_id', userId);
+    const { data: stale, error } = await q;
+    if (error) return;
+    const eligible = (stale || []).filter(
+      (o) =>
+        !isCashPayMethodForCancel(o.payment_method) &&
+        STORE_QUEUE_STATUSES_FOR_CANCEL.includes(String(o.status || '').trim().toLowerCase()),
+    );
+    for (const o of eligible) {
+      const { error: updErr } = await supabase
+        .from('orders')
+        .update({
+          status: 'cancelled',
+          cancelled_by: 'system',
+          cancel_reason: 'Online payment not completed within 20 minutes',
+          cancelled_at: new Date().toISOString(),
+        })
+        .eq('id', o.id)
+        .eq('payment_status', o.payment_status)
+        .eq('status', o.status);
+      if (!updErr) {
+        try {
+          const normalized = normalizeStockItems(o.order_items).filter((e) => e.dbId != null);
+          if (normalized.length) await releaseStockReservation(supabase, normalized);
+        } catch { /* best-effort */ }
+      }
+    }
+  } catch { /* never crash */ }
+};
+
+// =====================================================================
 // Cancel / Refund / Review helpers (Step 2 — service-role, server-side checks)
 // =====================================================================
 const DELIVERY_ISSUE_REASONS = new Set([
@@ -564,6 +624,12 @@ export const createOrder = async (req, res) => {
       });
     }
 
+    // Lazily cancel this user's stale awaiting_payment orders (older than 20
+    // min) so their reserved stock is released before we reserve new stock.
+    try {
+      await cancelStaleAwaitingPaymentOrders(ownerId);
+    } catch { /* best-effort */ }
+
     // Real-time stock: order save se PEHLE atomic reserve (race-safe).
     // Koi line short ho to order banta hi nahi — 409 me exact available batao.
     // Non-DB products (seed 'p1' etc.) skip hote hain, order na toote.
@@ -598,10 +664,12 @@ export const createOrder = async (req, res) => {
       tip_amount: finalTipAmount,
       total_price: finalTotalPrice,
       delivery_distance_km: serverDistanceKm ?? 0,
-      // Koi partner available na ho to yehi status rehta hai —
-      // 30s worker / Realtime listener baad me auto-assign karega.
-      // Partner milte hi DB trigger ya resolveInitialAssignment ise 'assigned' karta hai.
-      status: 'pending_assignment',
+      // COD: order turant store-queue (pending_assignment) me jata hai.
+      // Online: payment verify hone tak 'awaiting_payment' rahta hai — ye
+      // order kisi bhi store/admin delivery queue me nahi dikhta, stock sirf
+      // reserved rehta hai. Payment success par paymentController ise
+      // 'pending_assignment' karega (store To-Pack me dikhega).
+      status: isCashPay ? 'pending_assignment' : 'awaiting_payment',
     };
 
     let { data, error } = await supabase
@@ -641,7 +709,7 @@ export const createOrder = async (req, res) => {
         .single();
       if (!retryError) {
         await bumpCouponUsage(finalCouponCode);
-        const finalGuestOrder = await resolveInitialAssignment(retryData);
+        const finalGuestOrder = isCashPay ? await resolveInitialAssignment(retryData) : retryData;
         return res.status(201).json({
           success: true,
           message: 'Order placed successfully! 🎉',
@@ -664,7 +732,10 @@ export const createOrder = async (req, res) => {
     }
 
     await bumpCouponUsage(finalCouponCode);
-    const finalOrder = await resolveInitialAssignment(data);
+    // Online orders payment confirm hone tak 'awaiting_payment' me rehte hain —
+    // resolveInitialAssignment (store queue promote/notification) sirf COD par
+    // chalta hai. Online par wo payment success ke baad paymentController se hota hai.
+    const finalOrder = isCashPay ? await resolveInitialAssignment(data) : data;
     return res.status(201).json({
       success: true,
       message: 'Order placed successfully! 🎉',
@@ -1046,6 +1117,12 @@ export const getMyOrders = async (req, res) => {
       } catch { /* ignore — khud ka id rahega */ }
     }
 
+    // Lazily cancel is user ke stale awaiting_payment orders (20 min+ bina
+    // payment) taaki wo list me na dikhe aur reserved stock release ho.
+    try {
+      await cancelStaleAwaitingPaymentOrders(userId);
+    } catch { /* best-effort */ }
+
     let query = supabase.from('orders').select('*').order('created_at', { ascending: false });
 
     if (userId) {
@@ -1333,6 +1410,18 @@ export const markOrderPacked = async (req, res) => {
       return res.status(400).json({
         success: false,
         message: `${order.status} order cannot be marked as packed`,
+      });
+    }
+
+    // PAYMENT GATE: online order jiska payment verify nahi hua use kabhi pack
+    // mat karo. Bina payment wala order store queue me aata hi nahi, aur agar
+    // kahin se aa gaya (stale/direct) to yahan 400 se block hota hai —
+    // stock/assignment kabhi nahi.
+    if (!isCashOnDelivery(order.payment_method) && String(order.payment_status || '').trim().toLowerCase() !== 'paid') {
+      return res.status(400).json({
+        success: false,
+        message: 'Payment not completed',
+        code: 'PAYMENT_NOT_COMPLETED',
       });
     }
 

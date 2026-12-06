@@ -22,8 +22,11 @@ import {
   verifyRazorpayPayment,
   verifyPaymentWebhook,
 } from '../services/paymentService.js';
+import { resolveInitialAssignment } from './orderController.js';
 
 const normalizePayMethod = (val) => String(val || '').trim().toLowerCase();
+
+const normalizeStatusKey = (s) => String(s || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
 
 const isCashOnDelivery = (method) =>
   ['cod', 'cash', 'cash_on_delivery'].includes(normalizePayMethod(method));
@@ -69,6 +72,32 @@ const isOrderOwnerOrAdmin = async (req, order) => {
   return !!(order.user_id && String(order.user_id) === uid);
 };
 
+// Online orders 'awaiting_payment' kam insert hote hain (payment verify hone
+// tak order store queue me nahi jata). Payment confirm hote hi unhe store-queue
+// ('pending_assignment') me le jao aur COD jaisa initial-assignment chalao.
+// Idempotent: status equality guard (.eq('status','awaiting_payment')) guarantee
+// karta hai ki webhook aur verify dono aaye to sirf PEHLA transition jeeta hai.
+const finalizePaidOrder = async (order, paidRow) => {
+  if (normalizeStatusKey(paidRow.status) === 'awaiting_payment') {
+    const { data: transitioned, error: transErr } = await supabase
+      .from('orders')
+      .update({ status: 'pending_assignment' })
+      .eq('id', order.id)
+      .eq('status', 'awaiting_payment')
+      .select()
+      .maybeSingle();
+    if (!transErr && transitioned) {
+      return resolveInitialAssignment(transitioned);
+    }
+  }
+  // Already moved (race) ya COD — bas current state reflect karo.
+  try {
+    const { data: fresh } = await supabase.from('orders').select('*').eq('id', order.id).maybeSingle();
+    if (fresh) return resolveInitialAssignment(fresh);
+  } catch { /* ignore */ }
+  return resolveInitialAssignment(paidRow);
+};
+
 // Online order ka payment_status='paid' mark karo (paid_at + gateway ref bhi).
 // Razorpay columns (razorpay_order_id / razorpay_payment_id / gateway_ref /
 // paid_at) migration pending ho to graceful fallback — order kabhi stale
@@ -92,6 +121,7 @@ const markOrderPaid = async (order, { paymentId, rzpOrderId } = {}) => {
     { payment_status: 'paid' },
   ];
   let lastErr = null;
+  let paidRow = null;
   for (const payload of attempts) {
     try {
       const { data, error } = await supabase
@@ -100,13 +130,17 @@ const markOrderPaid = async (order, { paymentId, rzpOrderId } = {}) => {
         .eq('id', order.id)
         .select()
         .maybeSingle();
-      if (!error && data) return data;
+      if (!error && data) {
+        paidRow = data;
+        break;
+      }
       lastErr = error;
     } catch (e) {
       lastErr = e;
     }
   }
-  throw lastErr;
+  if (!paidRow) throw lastErr;
+  return finalizePaidOrder(order, paidRow);
 };
 
 // Online payment disabled ho to sirf ek generic reject (config single source).

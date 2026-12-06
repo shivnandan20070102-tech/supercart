@@ -1109,8 +1109,11 @@ const Cart = () => {
                 <div role="alert" aria-live="assertive" className="mt-3 rounded-2xl border border-rose-200 bg-rose-50 p-3">
                   <p className="text-xs font-black text-rose-700">Payment failed</p>
                   <p className="mt-1 text-[11px] font-semibold leading-5 text-rose-600">
-                    {checkoutError || 'The payment was not completed. Your items are still safe in your cart.'}
+                    Payment पूरी नहीं हुई, आपका order अभी place नहीं हुआ है।
                   </p>
+                  {checkoutError && (
+                    <p className="mt-1 text-[11px] font-semibold text-rose-500">{checkoutError}</p>
+                  )}
                   <div className="mt-3 grid grid-cols-2 gap-2">
                     <button
                       type="button"
