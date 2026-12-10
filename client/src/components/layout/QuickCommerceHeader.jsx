@@ -315,8 +315,8 @@ const QuickCommerceHeader = ({ searchQuery, setSearchQuery, selectedCategory, se
                 </button>
                 <div className="min-w-0 leading-tight">
                   <p className="text-sm font-extrabold tracking-tight leading-none">
-                    <span className="text-white">Super</span>
-                    <span className="text-[#00C896]">Cart</span>
+                    <span className="text-black">Super</span>
+                    <span className="text-white">Cart</span>
                   </p>
                   <p
                     className="whitespace-nowrap text-xl font-bold tracking-[0.12em] bg-gradient-to-r from-[#00C896] to-emerald-300 bg-clip-text text-transparent"
