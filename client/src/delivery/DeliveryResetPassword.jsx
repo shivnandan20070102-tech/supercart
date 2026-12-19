@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowRight, CheckCircle2, LockKeyhole, Truck } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { supabase } from '../config/supabase';
+import { recoverSessionFromUrl } from '../utils/recoverySession';
 
 const DeliveryResetPassword = () => {
   const navigate = useNavigate();
@@ -10,14 +11,22 @@ const DeliveryResetPassword = () => {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [ready, setReady] = useState(false);
+  const [expired, setExpired] = useState(false);
 
   useEffect(() => {
     let active = true;
     const checkRecoverySession = async () => {
-      const { data: { session } } = await supabase.auth.getSession();
+      const result = await recoverSessionFromUrl(supabase);
       if (!active) return;
-      setReady(Boolean(session));
-      if (!session) setError('Reset link is invalid or has expired.');
+      if (result.ok) {
+        setReady(true);
+        setExpired(false);
+        setError('');
+      } else {
+        setReady(false);
+        setExpired(true);
+        setError('Yeh link purana ho chuka hai ya pehle hi use ho chuka hai. Naya link mangao.');
+      }
     };
     checkRecoverySession();
 
@@ -66,6 +75,11 @@ const DeliveryResetPassword = () => {
         </div>
         {error && <p className="mb-4 rounded-xl bg-rose-950 p-3 text-xs font-bold text-rose-300">{error}</p>}
         {!ready && !error && <p className="mb-4 rounded-xl bg-slate-800 p-3 text-xs text-slate-300">Verifying reset session...</p>}
+        {expired && (
+          <Link to="/delivery/forgot-password" className="mb-4 flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-500 py-3 text-sm font-black text-emerald-400 hover:bg-emerald-500/10">
+            Request new link
+          </Link>
+        )}
         <label className="block text-xs font-bold text-slate-300">New Password
           <span className="relative mt-1.5 block"><LockKeyhole className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" /><input type="password" required minLength={6} value={password} onChange={(event) => setPassword(event.target.value)} className="w-full rounded-xl border border-slate-700 bg-slate-800 p-3 pl-10 text-sm text-white outline-none focus:border-emerald-500" /></span>
         </label>
