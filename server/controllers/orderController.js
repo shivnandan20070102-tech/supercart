@@ -1139,10 +1139,24 @@ export const getMyOrders = async (req, res) => {
       });
     }
 
+    // Customer ko kabhi bhi adhura (unpaid) online order nahi dikhna chahiye.
+    // Hide karo: (1) 'awaiting_payment' orders, (2) online (non-COD) orders jo
+    // unpaid hain AUR 'cancelled' hain (20 min me payment na hone par auto-cancel).
+    // COD aur paid orders bilkul waise hi rehte hain.
+    const normalizeStatus = (s) => String(s || '').trim().toLowerCase();
+    const visibleOrders = (orders || []).filter((o) => {
+      const st = normalizeStatus(o.status);
+      if (st === 'awaiting_payment') return false;
+      const isOnline = !isCashOnDelivery(o.payment_method);
+      const isUnpaid = normalizeStatus(o.payment_status) !== 'paid';
+      if (isOnline && isUnpaid && st === 'cancelled') return false;
+      return true;
+    });
+
     res.status(200).json({
       success: true,
-      count: orders.length,
-      data: orders,
+      count: visibleOrders.length,
+      data: visibleOrders,
       source: 'supabase_cloud_database',
     });
   } catch (error) {
