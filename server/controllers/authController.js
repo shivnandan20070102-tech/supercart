@@ -325,6 +325,14 @@ export const forgotPassword = async (req, res) => {
     });
 
     if (error) {
+      const rateLimited =
+        Number(error?.status) === 429 || /rate.?limit/i.test(error?.message || '');
+      if (rateLimited) {
+        return res.status(429).json({
+          success: false,
+          message: 'Please wait 60 seconds before requesting another reset link.',
+        });
+      }
       console.warn('⚠️ Forgot-password Supabase warning:', error.message);
       // Email-bombing probing roko — phir bhi generic success (enumumeration nahi).
     }

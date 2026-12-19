@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowRight, CheckCircle2, LockKeyhole, ShoppingBag, Store } from 'lucide-react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { supabase } from '../config/supabase';
+import { recoverSessionFromUrl } from '../utils/recoverySession';
 
 const ResetPassword = () => {
   const location = useLocation();
@@ -12,16 +13,24 @@ const ResetPassword = () => {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [ready, setReady] = useState(false);
+  const [expired, setExpired] = useState(false);
   const Icon = isStore ? Store : ShoppingBag;
   const loginPath = isStore ? '/store/login' : '/login';
+  const forgotPath = isStore ? '/store/forgot-password' : '/forgot-password';
 
   useEffect(() => {
     let active = true;
     const checkSession = async () => {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (active) {
-        setReady(Boolean(session));
-        if (!session) setError('Reset link is invalid or has expired. Request a new link.');
+      const result = await recoverSessionFromUrl(supabase);
+      if (!active) return;
+      if (result.ok) {
+        setReady(true);
+        setExpired(false);
+        setError('');
+      } else {
+        setReady(false);
+        setExpired(true);
+        setError('Yeh link purana ho chuka hai ya pehle hi use ho chuka hai. Naya link mangao.');
       }
     };
     checkSession();
@@ -62,6 +71,11 @@ const ResetPassword = () => {
           <p className="mt-1 text-sm text-slate-400">Enter your new password below.</p>
         </div>
         {error && <p role="alert" className="mb-4 rounded-xl bg-rose-950 p-3 text-xs font-bold text-rose-300">{error}</p>}
+        {expired && (
+          <Link to={forgotPath} className="mb-4 flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-500 py-3 text-sm font-black text-emerald-400 hover:bg-emerald-500/10">
+            Request new link
+          </Link>
+        )}
         <label className="block text-xs font-bold text-slate-300">New password
           <span className="relative mt-1.5 block"><LockKeyhole className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" /><input type="password" required minLength={6} value={password} onChange={(event) => setPassword(event.target.value)} className="w-full rounded-xl border border-slate-700 bg-slate-800 p-3 pl-10 text-sm text-white outline-none focus:border-emerald-500" /></span>
         </label>
