@@ -836,6 +836,133 @@ export const fetchDeliveryPartnersApi = async () => {
   return json?.partners || [];
 };
 
+// ---- Delivery wallet / payouts (partner) ----
+// Same authenticated pattern: API_BASE_URL + Authorization Bearer token.
+// Token resolution re-uses getFreshPackToken (Supabase session first, then
+// localStorage supercart_token). Server message is thrown so the UI can show it.
+export const getDeliveryWalletApi = async () => {
+  const token = await getFreshPackToken();
+  const res = await fetch(`${API_BASE_URL}/api/delivery/wallet`, {
+    method: 'GET',
+    headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+  });
+  const json = await readJsonSafe(res);
+  throwIfRateLimited(res, json);
+  if (!res.ok || !json?.success) {
+    const err = new Error(json?.message || json?.error || `Server error (${res.status})`);
+    err.status = res.status;
+    throw err;
+  }
+  return json;
+};
+
+export const saveDeliveryUpiApi = async (upi_id) => {
+  const token = await getFreshPackToken();
+  const res = await fetch(`${API_BASE_URL}/api/delivery/payout-upi`, {
+    method: 'PUT',
+    headers: { ...authHeaders(), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: JSON.stringify({ upi_id }),
+  });
+  const json = await readJsonSafe(res);
+  throwIfRateLimited(res, json);
+  if (!res.ok || !json?.success) {
+    const err = new Error(json?.message || json?.error || `Server error (${res.status})`);
+    err.status = res.status;
+    throw err;
+  }
+  return json;
+};
+
+export const requestWithdrawalApi = async (amount) => {
+  const token = await getFreshPackToken();
+  const res = await fetch(`${API_BASE_URL}/api/delivery/withdraw`, {
+    method: 'POST',
+    headers: { ...authHeaders(), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: JSON.stringify({ amount }),
+  });
+  const json = await readJsonSafe(res);
+  throwIfRateLimited(res, json);
+  if (!res.ok || !json?.success) {
+    const err = new Error(json?.message || json?.error || `Server error (${res.status})`);
+    err.status = res.status;
+    throw err;
+  }
+  return json;
+};
+
+// ---- Admin delivery payouts ----
+export const adminListWithdrawalsApi = async (status = '') => {
+  const token = await getFreshPackToken();
+  const qs = status ? `?status=${encodeURIComponent(status)}` : '';
+  const res = await fetch(`${API_BASE_URL}/api/admin/withdrawals${qs}`, {
+    method: 'GET',
+    headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+  });
+  const json = await readJsonSafe(res);
+  throwIfRateLimited(res, json);
+  if (!res.ok || !json?.success) {
+    const err = new Error(json?.message || json?.error || `Server error (${res.status})`);
+    err.status = res.status;
+    throw err;
+  }
+  return json;
+};
+
+export const adminProcessWithdrawalApi = async (id, { action, utr, note } = {}) => {
+  const token = await getFreshPackToken();
+  const body = { action };
+  if (utr != null) body.utr = utr;
+  if (note != null) body.note = note;
+  const res = await fetch(`${API_BASE_URL}/api/admin/withdrawals/${id}/process`, {
+    method: 'POST',
+    headers: { ...authHeaders(), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: JSON.stringify(body),
+  });
+  const json = await readJsonSafe(res);
+  throwIfRateLimited(res, json);
+  if (!res.ok || !json?.success) {
+    const err = new Error(json?.message || json?.error || `Server error (${res.status})`);
+    err.status = res.status;
+    throw err;
+  }
+  return json;
+};
+
+export const adminListDeliveryCashApi = async () => {
+  const token = await getFreshPackToken();
+  const res = await fetch(`${API_BASE_URL}/api/admin/delivery-cash`, {
+    method: 'GET',
+    headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+  });
+  const json = await readJsonSafe(res);
+  throwIfRateLimited(res, json);
+  if (!res.ok || !json?.success) {
+    const err = new Error(json?.message || json?.error || `Server error (${res.status})`);
+    err.status = res.status;
+    throw err;
+  }
+  return json;
+};
+
+export const adminRecordCashDepositApi = async ({ partner_id, amount, note } = {}) => {
+  const token = await getFreshPackToken();
+  const body = { partner_id, amount };
+  if (note != null) body.note = note;
+  const res = await fetch(`${API_BASE_URL}/api/admin/delivery-cash/deposit`, {
+    method: 'POST',
+    headers: { ...authHeaders(), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: JSON.stringify(body),
+  });
+  const json = await readJsonSafe(res);
+  throwIfRateLimited(res, json);
+  if (!res.ok || !json?.success) {
+    const err = new Error(json?.message || json?.error || `Server error (${res.status})`);
+    err.status = res.status;
+    throw err;
+  }
+  return json;
+};
+
 export default {
   API_BASE_URL,
   PRODUCT_FETCH_TIMEOUT_MS,
@@ -851,6 +978,13 @@ export default {
   incrementCouponUsageApi,
   markOrderPackedApi,
   fetchDeliveryPartnersApi,
+  getDeliveryWalletApi,
+  saveDeliveryUpiApi,
+  requestWithdrawalApi,
+  adminListWithdrawalsApi,
+  adminProcessWithdrawalApi,
+  adminListDeliveryCashApi,
+  adminRecordCashDepositApi,
   getPaymentsConfigApi,
   createPaymentOrderApi,
   verifyPaymentApi,

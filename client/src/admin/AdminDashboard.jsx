@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { BarChart3, Box, ChevronDown, Check, Crown, ImagePlus, LogOut, Menu, MessageSquareWarning, Minus, Pencil, Plus, RotateCcw, Save, ScrollText, Search, ShieldCheck, Store, Ticket, Trash2, TriangleAlert, Truck, UserRound, Users, X } from 'lucide-react';
+import { BarChart3, Box, ChevronDown, Check, Crown, HandCoins, ImagePlus, LogOut, Menu, MessageSquareWarning, Minus, Pencil, Plus, RotateCcw, Save, ScrollText, Search, ShieldCheck, Store, Ticket, Trash2, TriangleAlert, Truck, UserRound, Users, X } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../config/supabase';
 import { useStore } from '../context/StoreContext';
@@ -16,6 +16,7 @@ import AdminRefundsReviews from './AdminRefundsReviews';
 import { downloadOrderInvoice, triggerDeliveredInvoiceEmail } from '../services/invoice';
 import BarcodeField from '../components/BarcodeField';
 import { fetchCategoryRows } from '../services/categories';
+import DeliveryPayouts from './DeliveryPayouts';
 
 const sections = [
   { id: 'overview', label: 'Master Overview', icon: Crown },
@@ -27,6 +28,7 @@ const sections = [
   { id: 'users', label: 'Users', icon: Users },
   { id: 'delivery', label: 'Delivery Boys', icon: Truck },
   { id: 'deliveryProfiles', label: 'Pending Partners', icon: UserRound },
+  { id: 'deliveryPayouts', label: 'Delivery Payouts', icon: HandCoins },
   { id: 'complaints', label: 'Complaints', icon: MessageSquareWarning },
   { id: 'refundsReviews', label: 'Refunds & Reviews', icon: RotateCcw },
   { id: 'coupons', label: 'Coupons', icon: Ticket },
@@ -758,6 +760,7 @@ const AdminDashboard = () => {
       {active === 'stores' && <StoresSection searchQuery={search} />}
       {active === 'complaints' && <ComplaintsSection searchQuery={search} />}
       {active === 'refundsReviews' && <AdminRefundsReviews />}
+      {active === 'deliveryPayouts' && <DeliveryPayouts />}
       {active === 'activityLog' && <ActivityLogSection />}
       {active === 'orders' && <section className="space-y-3">{q && <p className="text-xs text-slate-400">{filteredOrders.length} of {orders.length} orders match</p>}{filteredOrders.length === 0 && <div className="rounded-2xl border border-slate-800 bg-slate-900 p-8 text-center text-sm text-slate-400">No orders found.</div>}{filteredOrders.map((order) => { const items = order.order_items || order.orderItems || []; const savedStatus = order.status || ''; const knownStatus = ['pending', 'pending_assignment', 'packed', 'assigned', 'accepted', 'picked_up', 'Placed', 'confirmed', 'out_for_delivery', 'delivered']; return <article key={order.id} className="rounded-2xl border border-slate-800 bg-slate-900 p-4"><div className="flex flex-wrap items-center justify-between gap-3"><button onClick={() => setExpandedOrder(expandedOrder === order.id ? null : order.id)} className="flex items-center gap-2 text-left font-bold"><ChevronDown className="h-4 w-4" /><span>Order #{order.id}<small className="mt-1 block text-xs font-normal text-slate-400">{formatDate(order.created_at || order.createdAt)} · {items.length} items{Array.isArray(order.rejected_by) && order.rejected_by.length > 0 ? ` · Rejected by ${order.rejected_by.length} partner(s)` : ''}</small></span></button><div className="flex flex-wrap gap-2"><b>₹{order.total_price ?? order.totalPrice ?? 0}</b>{assignSourceBadge(order)}{String(order.status || '').toLowerCase() === 'awaiting_payment' && (
                 <span className="rounded-full bg-amber-950 px-2.5 py-1 text-[10px] font-black uppercase text-amber-300">Awaiting payment</span>

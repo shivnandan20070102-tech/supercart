@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Bell, BellOff, BriefcaseBusiness, Check, CircleHelp, ClipboardList, DoorOpen, Loader2, Mailbox, MapPin, Package, PawPrint, Phone, PhoneOff, ShieldCheck, Siren, Store, Truck, Wallet } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { supabase } from '../config/supabase';
+import { getDeliveryWalletApi } from '../services/api';
 import { getAssignedStoreIds, getDeliveryPoints } from './storeScope';
 import { getDeliverySirenState, playDeliveryAlertSound, preloadDeliverySiren, resumeDeliverySiren, startDeliverySiren, stopDeliverySiren, unlockAllOrderAudio } from '../utils/orderSound';
 import { SignedDocImage } from '../components/SignedDoc';
@@ -296,6 +297,7 @@ const DeliveryDashboard = () => {
   const [user, setUser] = useState(null);
   const [orders, setOrders] = useState([]);
   const [todayEarnings, setTodayEarnings] = useState(0);
+  const [availableBalance, setAvailableBalance] = useState(null);
   const [loading, setLoading] = useState(true);
   const [updatingId, setUpdatingId] = useState(null);
   const [error, setError] = useState('');
@@ -458,6 +460,20 @@ const DeliveryDashboard = () => {
     init();
     return () => { mounted = false; };
   }, [loadOrders, navigate]);
+
+  // Wallet balance for the pocket section (available-to-withdraw amount).
+  useEffect(() => {
+    if (!user) return undefined;
+    let active = true;
+    getDeliveryWalletApi()
+      .then((data) => {
+        if (active) setAvailableBalance(data.wallet?.available ?? null);
+      })
+      .catch(() => {
+        if (active) setAvailableBalance(null);
+      });
+    return () => { active = false; };
+  }, [user]);
 
   useEffect(() => {
     if (!user) return undefined;
@@ -1171,8 +1187,8 @@ const DeliveryDashboard = () => {
             </div>
             <div className="rounded-2xl border border-slate-800 bg-slate-900 p-5 shadow-sm">
               <p className="text-xs font-bold uppercase tracking-wider text-slate-500">Wallet status</p>
-              <p className="mt-2 text-lg font-black text-white">Ready for payout</p>
-              <p className="mt-1 text-xs text-slate-400">Earnings will be settled according to your payout schedule.</p>
+              <p className="mt-2 text-lg font-black text-emerald-300">₹{availableBalance != null ? availableBalance.toFixed(2) : '—'}</p>
+              <p className="mt-1 text-xs text-slate-400">Available to withdraw (payouts open Mon & Wed).</p>
             </div>
           </div>
         </section>
