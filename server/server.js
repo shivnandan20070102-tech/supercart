@@ -6,6 +6,7 @@ import morgan from 'morgan';
 import authRoutes from './routes/authRoutes.js';
 import productRoutes from './routes/productRoutes.js';
 import orderRoutes from './routes/orderRoutes.js';
+import withdrawalRoutes, { adminRouter as adminWithdrawalRoutes } from './routes/withdrawalRoutes.js';
 import complaintRoutes from './routes/complaintRoutes.js';
 import paymentRoutes from './routes/paymentRoutes.js';
 import { notFound, errorHandler } from './middleware/errorMiddleware.js';
@@ -203,6 +204,10 @@ app.use('/api/products', generalLimiter, productRoutes);
 // Auth/Orders/Complaints routers me route-level specific limiters lage hain.
 app.use('/api/auth', authRoutes);
 app.use('/api/orders', orderRoutes);
+// Delivery-partner wallet / payout UPI / withdrawals (delivery role)
+app.use('/api/delivery', withdrawalRoutes);
+// Admin: withdrawals processing + delivery COD cash (admin role)
+app.use('/api/admin', adminWithdrawalRoutes);
 app.use('/api/complaints', complaintRoutes);
 app.use('/api/payments', paymentRoutes);
 
