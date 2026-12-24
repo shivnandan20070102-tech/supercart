@@ -1,19 +1,15 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ShoppingBag,
   Mail,
-  Lock,
   User,
-  Phone,
   ArrowRight,
-  Eye,
-  EyeOff,
   CheckCircle2,
   AlertCircle,
   ShieldCheck,
   Loader2,
-  Clock,
+  RotateCcw,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { isRateLimitMessage } from '../utils/rateLimit';
@@ -29,22 +25,163 @@ const GoogleIcon = () => (
   </svg>
 );
 
+const RESEND_COOLDOWN = 60;
+
+// Friendly customer-facing OTP errors — raw Supabase messages never shown.
+const toFriendlyOtpError = (err) => {
+  const raw = String(err?.message || '');
+  const lower = raw.toLowerCase();
+  if (isRateLimitMessage(raw) || /rate limit|too many|over_email_send_rate_limit|429/i.test(lower)) {
+    return 'Please try again in a while.';
+  }
+  if (/expired|invalid|wrong|otp|token|failed to find|matched|not found/i.test(lower)) {
+    return 'Code is wrong or expired, please request a new one.';
+  }
+  if (/failed to fetch|networkerror|load failed|connection|envelope/i.test(lower) || err instanceof TypeError) {
+    return 'Network error. Please check your connection and try again.';
+  }
+  return raw || 'Something went wrong. Please try again.';
+};
+
 const Login = () => {
-  const [isLogin, setIsLogin] = useState(true);
-  const [showPassword, setShowPassword] = useState(false);
-  const [formData, setFormData] = useState({ name: '', email: '', phone: '', password: '' });
+  const [step, setStep] = useState('email'); // 'email' | 'code' | 'name'
+  const [email, setEmail] = useState('');
+  const [code, setCode] = useState('');
+  const [name, setName] = useState('');
   const [message, setMessage] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
-  const [isRateLimited, setIsRateLimited] = useState(false);
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
+  const [cooldown, setCooldown] = useState(0);
+  const [justVerified, setJustVerified] = useState(false);
+  const codeInputRef = useRef(null);
   const navigate = useNavigate();
-  const { user, loading: authLoading, signInWithEmail, signUpWithEmail, signInWithGoogle } = useAuth();
+  const { user, loading: authLoading, updateProfile, sendEmailOtp, verifyEmailOtp, signInWithGoogle } = useAuth();
 
-  // OAuth ke baad `/` par session ban chuka ho aur user phir /login khole
-  // (ya Site URL /login ho) to form mat dikhao — seedha home bhejo.
+  // Resend cooldown countdown.
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const t = setTimeout(() => setCooldown((c) => c - 1), 1000);
+    return () => clearTimeout(t);
+  }, [cooldown]);
+
+  // Autofocus the code input when entering the code step.
+  useEffect(() => {
+    if (step === 'code') codeInputRef.current?.focus();
+  }, [step]);
+
+  const handleSendCode = useCallback(async (e) => {
+    if (e) e.preventDefault();
+    setMessage('');
+    setErrorMsg('');
+    if (!/^\S+@\S+\.\S+$/.test(email.trim())) {
+      setErrorMsg('Please enter a valid email address.');
+      return;
+    }
+    setLoading(true);
+    const res = await sendEmailOtp(email.trim());
+    setLoading(false);
+    if (!res.success) {
+      setErrorMsg(toFriendlyOtpError(res.message));
+      return;
+    }
+    setCode('');
+    setStep('code');
+    setCooldown(RESEND_COOLDOWN);
+    setMessage('A 6-digit verification code has been sent to your email.');
+  }, [email, sendEmailOtp]);
+
+  const handleVerify = useCallback(async () => {
+    if (code.length !== 6) return;
+    setMessage('');
+    setErrorMsg('');
+    setLoading(true);
+    const res = await verifyEmailOtp(email.trim(), code);
+    setLoading(false);
+    if (!res.success) {
+      setErrorMsg(toFriendlyOtpError(res.message));
+      return;
+    }
+    // Session/profile is loaded by AuthContext via onAuthStateChange.
+    setJustVerified(true);
+  }, [code, email, verifyEmailOtp]);
+
+  // Auto-submit as soon as 6 digits are entered.
+  useEffect(() => {
+    if (step === 'code' && code.length === 6) handleVerify();
+  }, [code, step, handleVerify]);
+
+  const handleResend = useCallback(async () => {
+    if (cooldown > 0) return;
+    setMessage('');
+    setErrorMsg('');
+    setLoading(true);
+    const res = await sendEmailOtp(email.trim());
+    setLoading(false);
+    if (!res.success) {
+      setErrorMsg(toFriendlyOtpError(res.message));
+      return;
+    }
+    setCooldown(RESEND_COOLDOWN);
+    setMessage('A new code has been sent.');
+  }, [cooldown, email, sendEmailOtp]);
+
+  const handleSaveName = useCallback(async (e) => {
+    e.preventDefault();
+    setMessage('');
+    setErrorMsg('');
+    if (!name.trim()) {
+      setErrorMsg('Please enter your name.');
+      return;
+    }
+    setLoading(true);
+    const res = await updateProfile({
+      name: name.trim(),
+      email: user?.email || email,
+      phone: user?.phone || '',
+      location: user?.location || '',
+    });
+    setLoading(false);
+    if (!res.success) {
+      setErrorMsg(toFriendlyOtpError(res.message || 'Could not save your name.'));
+      return;
+    }
+    navigate('/', { replace: true });
+  }, [name, updateProfile, user, email, navigate]);
+
+  const handleGoogleLogin = useCallback(async () => {
+    setGoogleLoading(true);
+    setErrorMsg('');
+    setMessage('');
+    try {
+      const result = await signInWithGoogle('login');
+      if (result.success) {
+        // Real Google OAuth redirect reloads the page automatically.
+      } else {
+        setErrorMsg(result.message || 'Google sign-in failed. Please try again or enable it in Supabase dashboard.');
+      }
+    } catch (err) {
+      setErrorMsg('Google login error: ' + err.message);
+    } finally {
+      setGoogleLoading(false);
+    }
+  }, [signInWithGoogle]);
+
+  // After verification: if the new user has no real name, prompt for one;
+  // otherwise redirect existing customers home (same behaviour as before).
   useEffect(() => {
     if (authLoading || !user) return;
+    if (step === 'name') return;
+    if (justVerified) {
+      const localPart = user.email?.split('@')[0] || '';
+      const hasRealName = !!(user.name && user.name.trim() && user.name.trim() !== localPart);
+      if (!hasRealName) {
+        setStep('name');
+        setJustVerified(false);
+        return;
+      }
+      setJustVerified(false);
+    }
     let active = true;
     const redirectCustomer = async () => {
       const { data: profile, error } = await supabase
@@ -60,90 +197,17 @@ const Login = () => {
       }
     };
     redirectCustomer();
-    return () => {
-      active = false;
-    };
-  }, [authLoading, user, navigate]);
+    return () => { active = false; };
+  }, [authLoading, user, step, justVerified, navigate]);
 
-  const handleChange = (e) => {
-    const { name, value } = e.target;
-    // Email is often pasted with an accidental space or backslash before @.
-    const cleanedValue = name === 'email' ? value.replace(/[\\\s]/g, '') : value;
-    setFormData({ ...formData, [name]: cleanedValue });
-  };
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  const resetToEmail = () => {
+    setStep('email');
+    setCode('');
     setMessage('');
     setErrorMsg('');
-    setIsRateLimited(false);
-    setLoading(true);
-
-    // Rate-limit ko friendly Hindi me dikhao (generic "Error" kabhi nahi).
-    const showFailure = (res) => {
-      const msg = res?.message || (isLogin ? 'Login failed. Please check your credentials.' : 'Signup failed. Please try again.');
-      const limited = Boolean(res?.isRateLimited) || isRateLimitMessage(msg);
-      setIsRateLimited(limited);
-      setErrorMsg(msg);
-    };
-
-    try {
-      if (isLogin) {
-        const res = await signInWithEmail(formData.email, formData.password, 'customer');
-        if (res.success) {
-          setMessage(`Welcome back, ${res.user?.name || formData.email}! Logged in successfully.`);
-          setTimeout(() => navigate('/'), 1200);
-        } else {
-          showFailure(res);
-        }
-      } else {
-        const res = await signUpWithEmail(formData);
-        if (res.success) {
-          if (res.needsEmailConfirmation) {
-            setMessage(res.message);
-            setIsLogin(true);
-            return;
-          }
-          if (res.user) {
-            setMessage(`Account created for ${formData.name}! Redirecting...`);
-            setTimeout(() => navigate('/'), 1200);
-            return;
-          }
-          setMessage(`Account created for ${formData.name}! Redirecting...`);
-          setTimeout(() => navigate('/'), 1200);
-        } else {
-          showFailure(res);
-        }
-      }
-    } catch (err) {
-      const msg = err?.message || 'Account service could not be reached. Please try again.';
-      const limited = Boolean(err?.isRateLimited) || isRateLimitMessage(msg);
-      setIsRateLimited(limited);
-      setErrorMsg(limited ? msg : 'Account service could not be reached. Please try again.');
-    } finally {
-      setLoading(false);
-    }
   };
 
-  const handleGoogleLogin = async () => {
-    setGoogleLoading(true);
-    setErrorMsg('');
-    setMessage('');
-    try {
-      // Login tab ho ya Signup tab — dono me email-chooser wala OAuth chalega.
-      // Naya email hoga to account auto-create (signup), purana hoga to login.
-      const result = await signInWithGoogle(isLogin ? 'login' : 'signup');
-      if (result.success) {
-        // If real Google OAuth redirect happens, page will reload automatically
-      } else {
-        setErrorMsg(result.message || 'Google sign-in failed. Please try again or enable it in Supabase dashboard.');
-      }
-    } catch (err) {
-      setErrorMsg('Google login error: ' + err.message);
-    } finally {
-      setGoogleLoading(false);
-    }
-  };
+  const emailValid = /^\S+@\S+\.\S+$/.test(email.trim());
 
   return (
     <div className="min-h-[85vh] flex items-center justify-center px-4 py-12 bg-slate-50">
@@ -158,64 +222,13 @@ const Login = () => {
             <ShoppingBag className="w-7 h-7" />
           </div>
           <h2 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
-            {isLogin ? 'Welcome Back!' : 'Join SuperCart'}
+            {step === 'name' ? 'Your name' : 'Welcome Back!'}
           </h2>
           <p className="text-xs sm:text-sm text-slate-500 mt-1">
-            {isLogin
-              ? 'Login to access your orders and grocery savings'
-              : 'Sign up for 10-minute grocery delivery at doorstep'}
+            {step === 'email' && 'Login with your email — password not needed'}
+            {step === 'code' && 'Enter the code we emailed you'}
+            {step === 'name' && 'Tell us your name to finish setting up'}
           </p>
-        </div>
-
-        {/* Login / Sign Up Toggle Tabs */}
-        <div className="grid grid-cols-2 p-1 bg-slate-100 rounded-2xl mb-6">
-          <button
-            type="button"
-            onClick={() => { setIsLogin(true); setMessage(''); setErrorMsg(''); setIsRateLimited(false); }}
-            className={`py-2 text-xs font-bold rounded-xl transition cursor-pointer ${isLogin ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500 hover:text-slate-900'}`}
-          >
-            Login
-          </button>
-          <button
-            type="button"
-            onClick={() => { setIsLogin(false); setMessage(''); setErrorMsg(''); setIsRateLimited(false); }}
-            className={`py-2 text-xs font-bold rounded-xl transition cursor-pointer ${!isLogin ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500 hover:text-slate-900'}`}
-          >
-            Sign Up
-          </button>
-        </div>
-
-        {/* ─── GOOGLE LOGIN / SIGNUP BUTTON ───────────────────
-            Login tab: purana user email choose karke login.
-            Signup tab: naya user email choose karke 1-click me account create. */}
-        <button
-          type="button"
-          onClick={handleGoogleLogin}
-          disabled={googleLoading}
-          className="w-full flex items-center justify-center gap-3 py-3 px-4 border-2 border-slate-200 hover:border-emerald-500 hover:bg-emerald-50/50 rounded-2xl text-sm font-bold text-slate-700 transition-all duration-200 cursor-pointer disabled:opacity-70 group mb-2"
-        >
-          {googleLoading ? (
-            <Loader2 className="w-5 h-5 animate-spin text-emerald-600" />
-          ) : (
-            <GoogleIcon />
-          )}
-          <span className="group-hover:text-emerald-700 transition">
-            {googleLoading
-              ? (isLogin ? 'Choose your email...' : 'Creating account...')
-              : (isLogin ? 'Continue with Google' : 'Sign up with Google')}
-          </span>
-        </button>
-        <p className="text-[11px] text-slate-400 text-center mb-5">
-          {isLogin
-            ? 'Apna Google email choose karo — password dobara nahi mangega'
-            : 'Apna Google email choose karo — naya account auto-create ho jayega'}
-        </p>
-
-        {/* Divider */}
-        <div className="flex items-center gap-3 mb-5">
-          <div className="flex-1 h-px bg-slate-200"></div>
-          <span className="text-[11px] font-bold text-slate-400 uppercase tracking-widest">or with email</span>
-          <div className="flex-1 h-px bg-slate-200"></div>
         </div>
 
         {/* Feedback Alerts */}
@@ -226,90 +239,158 @@ const Login = () => {
           </div>
         )}
         {errorMsg && (
-          <div
-            role="alert"
-            className={`mb-4 p-3 text-xs font-semibold rounded-xl flex items-center gap-2 border ${
-              isRateLimited
-                ? 'bg-amber-50 border-amber-300 text-amber-800'
-                : 'bg-red-50 border-red-200 text-red-700'
-            }`}
-          >
-            {isRateLimited ? (
-              <Clock className="w-4 h-4 text-amber-600 shrink-0" />
-            ) : (
-              <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
-            )}
+          <div role="alert" className="mb-4 p-3 bg-red-50 border border-red-200 text-red-700 text-xs font-semibold rounded-xl flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
             <span>{errorMsg}</span>
           </div>
         )}
 
-        {/* Auth Form */}
-        <form onSubmit={handleSubmit} className="space-y-4">
-          
-          {/* Name Field - Signup only */}
-          {!isLogin && (
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">Full Name</label>
-              <div className="relative">
-                <input type="text" name="name" value={formData.name} onChange={handleChange}
-                  placeholder="e.g. Rohan Sharma" required={!isLogin}
-                  className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-900 focus:bg-white focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 outline-none transition" />
-                <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+        {step === 'email' && (
+          <>
+            {/* Continue with Google */}
+            <button
+              type="button"
+              onClick={handleGoogleLogin}
+              disabled={googleLoading}
+              className="w-full flex items-center justify-center gap-3 py-3 px-4 border-2 border-slate-200 hover:border-emerald-500 hover:bg-emerald-50/50 rounded-2xl text-sm font-bold text-slate-700 transition-all duration-200 cursor-pointer disabled:opacity-70 group mb-2"
+            >
+              {googleLoading ? (
+                <Loader2 className="w-5 h-5 animate-spin text-emerald-600" />
+              ) : (
+                <GoogleIcon />
+              )}
+              <span className="group-hover:text-emerald-700 transition">
+                {googleLoading ? 'Choosing your email...' : 'Continue with Google'}
+              </span>
+            </button>
+            <p className="text-[11px] text-slate-400 text-center mb-5">
+              Apna Google email choose karo — password dobara nahi mangega
+            </p>
+
+            {/* Divider */}
+            <div className="flex items-center gap-3 mb-5">
+              <div className="flex-1 h-px bg-slate-200"></div>
+              <span className="text-[11px] font-bold text-slate-400 uppercase tracking-widest">or with email</span>
+              <div className="flex-1 h-px bg-slate-200"></div>
+            </div>
+
+            {/* Step 1: Email */}
+            <form onSubmit={handleSendCode} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Email Address</label>
+                <div className="relative">
+                  <input
+                    type="email"
+                    name="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value.replace(/[\\\s]/g, ''))}
+                    placeholder="name@example.com"
+                    required
+                    className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-900 focus:bg-white focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 outline-none transition"
+                  />
+                  <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                </div>
               </div>
-            </div>
-          )}
 
-          {/* Email */}
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">Email Address</label>
-            <div className="relative">
-              <input type="email" name="email" value={formData.email} onChange={handleChange}
-                placeholder="name@example.com" required
-                className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-900 focus:bg-white focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 outline-none transition" />
-              <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-            </div>
-          </div>
+              <button
+                type="submit"
+                disabled={loading || !emailValid}
+                className="w-full mt-2 py-3.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-75 active:scale-98 text-white text-xs font-bold rounded-2xl transition shadow-lg shadow-emerald-600/25 flex items-center justify-center gap-2 cursor-pointer"
+              >
+                {loading
+                  ? <Loader2 className="w-4 h-4 animate-spin" />
+                  : (<><span>Send Code</span><ArrowRight className="w-4 h-4" /></>)}
+              </button>
+            </form>
+          </>
+        )}
 
-          {/* Phone - Signup only */}
-          {!isLogin && (
+        {step === 'code' && (
+          <div className="space-y-4">
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">Mobile Number</label>
-              <div className="relative">
-                <input type="tel" name="phone" value={formData.phone} onChange={handleChange}
-                  placeholder="10-digit mobile number"
-                  className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-900 focus:bg-white focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 outline-none transition" />
-                <Phone className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-xs font-bold text-slate-700">Enter 6-digit code</label>
+                <span className="text-[11px] text-slate-400 truncate max-w-[55%]">{email}</span>
               </div>
+              <div className="relative">
+                <input
+                  ref={codeInputRef}
+                  type="tel"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  value={code}
+                  onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="······"
+                  className="w-full text-center text-xl tracking-[0.5em] pl-10 pr-10 py-3 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 focus:bg-white focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 outline-none transition"
+                />
+                <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              </div>
+              <p className="text-[11px] text-slate-400 mt-2">
+                Code is valid for a few minutes. Didn't get it? Resend below.
+              </p>
             </div>
-          )}
 
-          {/* Password */}
-          <div>
-            <div className="flex items-center justify-between mb-1">
-              <label className="text-xs font-bold text-slate-700">Password</label>
-              {isLogin && <button type="button" onClick={() => navigate('/forgot-password')} className="text-[11px] font-semibold text-emerald-600 hover:underline">Forgot?</button>}
-            </div>
-            <div className="relative">
-              <input type={showPassword ? 'text' : 'password'} name="password" value={formData.password} onChange={handleChange}
-                placeholder="••••••••" required
-                className="w-full pl-10 pr-10 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-900 focus:bg-white focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 outline-none transition" />
-              <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-              <button type="button" onClick={() => setShowPassword(!showPassword)}
-                className="text-slate-400 hover:text-slate-600 absolute right-3.5 top-1/2 -translate-y-1/2 cursor-pointer">
-                {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+            <button
+              type="button"
+              onClick={handleVerify}
+              disabled={loading || code.length !== 6}
+              className="w-full mt-2 py-3.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-75 active:scale-98 text-white text-xs font-bold rounded-2xl transition shadow-lg shadow-emerald-600/25 flex items-center justify-center gap-2 cursor-pointer"
+            >
+              {loading
+                ? <Loader2 className="w-4 h-4 animate-spin" />
+                : (<><span>Verify</span><ArrowRight className="w-4 h-4" /></>)}
+            </button>
+
+            <div className="flex items-center justify-between pt-2">
+              <button
+                type="button"
+                onClick={resetToEmail}
+                className="text-xs font-semibold text-emerald-600 hover:underline cursor-pointer"
+              >
+                Change email
+              </button>
+              <button
+                type="button"
+                onClick={handleResend}
+                disabled={cooldown > 0 || loading}
+                className="text-xs font-semibold text-emerald-600 hover:underline disabled:text-slate-400 disabled:cursor-not-allowed cursor-pointer flex items-center gap-1"
+              >
+                <RotateCcw className="w-3 h-3" />
+                {cooldown > 0 ? `Resend code (${cooldown}s)` : 'Resend code'}
               </button>
             </div>
           </div>
+        )}
 
-          {/* Submit Button */}
-          <button type="submit" disabled={loading}
-            className="w-full mt-2 py-3.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-75 active:scale-98 text-white text-xs font-bold rounded-2xl transition shadow-lg shadow-emerald-600/25 flex items-center justify-center gap-2 cursor-pointer">
-            {loading
-              ? <Loader2 className="w-4 h-4 animate-spin" />
-              : (<><span>{isLogin ? 'Sign In to SuperCart' : 'Create SuperCart Account'}</span><ArrowRight className="w-4 h-4" /></>)
-            }
-          </button>
-        </form>
+        {step === 'name' && (
+          <form onSubmit={handleSaveName} className="space-y-4">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">Your Name</label>
+              <div className="relative">
+                <input
+                  type="text"
+                  value={name}
+                  autoFocus
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="e.g. Rohan Sharma"
+                  required
+                  className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-900 focus:bg-white focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 outline-none transition"
+                />
+                <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full mt-2 py-3.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-75 active:scale-98 text-white text-xs font-bold rounded-2xl transition shadow-lg shadow-emerald-600/25 flex items-center justify-center gap-2 cursor-pointer"
+            >
+              {loading
+                ? <Loader2 className="w-4 h-4 animate-spin" />
+                : (<><span>Continue</span><ArrowRight className="w-4 h-4" /></>)}
+            </button>
+          </form>
+        )}
 
         {/* Security badge */}
         <div className="mt-4 pt-4 border-t border-slate-100 flex items-center justify-center">

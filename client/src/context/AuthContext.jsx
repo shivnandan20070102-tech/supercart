@@ -516,6 +516,34 @@ export const AuthProvider = ({ children }) => {
     return { success: true, message: 'Verification email sent.' };
   };
 
+  // Customer email-OTP login (password-free). Session/profile loading ka path
+  // wahi hai jo Google login ka — `onAuthStateChange` -> `persistOAuthSession`
+  // -> `ensureOAuthProfile` (verifyOtp ke baad Supabase SIGNED_IN event fire
+  // karta hai, isliye yahan session/profile hand-write karne ki zaroorat nahi).
+  const sendEmailOtp = useCallback(async (email) => {
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const { error } = await supabase.auth.signInWithOtp({
+      email: cleanEmail,
+      options: {
+        shouldCreateUser: true,
+        data: { role: 'customer' },
+      },
+    });
+    if (error) return { success: false, message: error.message };
+    return { success: true };
+  }, []);
+
+  const verifyEmailOtp = useCallback(async (email, token) => {
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const { error } = await supabase.auth.verifyOtp({
+      email: cleanEmail,
+      token: String(token || '').trim(),
+      type: 'email',
+    });
+    if (error) return { success: false, message: error.message };
+    return { success: true };
+  }, []);
+
   const logout = async () => {
     try {
       await supabase.auth.signOut();
@@ -625,7 +653,7 @@ export const AuthProvider = ({ children }) => {
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, authNotice, clearAuthNotice, login, updateProfile, updateLocation, logout, signInWithEmail, signUpWithEmail, resendVerificationEmail, signInWithGoogle }}>
+    <AuthContext.Provider value={{ user, loading, authNotice, clearAuthNotice, login, updateProfile, updateLocation, logout, signInWithEmail, signUpWithEmail, resendVerificationEmail, sendEmailOtp, verifyEmailOtp, signInWithGoogle }}>
       {children}
     </AuthContext.Provider>
   );
